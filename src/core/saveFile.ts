@@ -2,8 +2,8 @@
 import { z } from 'zod';
 import type { Campaign } from './types';
 import { APP_VERSION, SCHEMA_VERSION } from './types';
-import { enrichSpell } from './spells';
-import { defaultAppearance } from './equipment';
+import { migrate } from './migrate';
+export { migrate, fillDefaults } from './migrate';
 
 export const SAVE_FORMAT = 'eldoria-campaign';
 
@@ -49,40 +49,6 @@ export function buildSaveFile(c: Campaign): SaveFile {
 }
 
 /** Migrationen älterer Schemaversionen. Neue Versionen ergänzen hier einen Schritt. */
-const MIGRATIONS: Record<number, (c: any) => any> = {
-  // v1 → v2: Aussehen und Ausrüstungssystem. Bestehende Charaktere behalten ihre feste RK (manueller Modus),
-  // bis ihr im Charakterbogen auf „Automatisch aus Ausrüstung“ umstellt.
-  1: (c) => ({
-    ...c,
-    schemaVersion: 2,
-    characters: (c.characters ?? []).map((ch: any) => ({ appearance: defaultAppearance(ch.race), acMode: 'manuell', acMisc: 0, acMiscLabel: '', ...ch })),
-  }),
-};
-
-export function migrate(c: any): Campaign {
-  let cur = c;
-  while (cur.schemaVersion < SCHEMA_VERSION) {
-    const step = MIGRATIONS[cur.schemaVersion];
-    if (!step) throw new Error(`Keine Migration von Schemaversion ${cur.schemaVersion} verfügbar.`);
-    cur = step(cur);
-  }
-  return fillDefaults(cur);
-}
-
-/** Ergänzt fehlende optionale Felder, damit ältere oder handbearbeitete Dateien stabil laden. */
-export function fillDefaults(c: any): Campaign {
-  return {
-    chapter: '', ingameDate: '', partyResources: [], combat: null, dmBriefing: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    ...c,
-    characters: (c.characters ?? []).map((ch: any) => ({
-      xp: 0, tempHp: 0, speed: 9, acMode: 'manuell', acMisc: 0, acMiscLabel: '', initiativeMisc: 0, hitDie: 8, savingThrows: [], skills: {}, attacks: [], classFeatures: [], traits: [], spellSlots: [], conditions: [], deathSaves: { successes: 0, failures: 0 }, notes: '', backstory: '', background: '', race: '', className: '', player: '',
-      ...ch,
-      appearance: { ...defaultAppearance(ch.race), ...(ch.appearance ?? {}) },
-      spells: (ch.spells ?? []).map((sp: any) => enrichSpell(sp)),
-    })),
-  } as Campaign;
-}
-
 export type ParseResult = { ok: true; campaign: Campaign; meta: { schemaVersion: number; appVersion: string; exportedAt?: string; revision: number } } | { ok: false; error: string };
 
 export function parseSaveFile(text: string): ParseResult {

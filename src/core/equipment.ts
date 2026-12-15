@@ -218,7 +218,7 @@ export function unequipItem(c: Character, itemId: string) {
 // ---------- Werte aus der Ausrüstung ----------
 
 export interface AcPart { label: string; value: number }
-export interface DerivedAttack { id: string; name: string; bonus: number; damage: string; damageMod: number; damageType: string; notes: string; ability: Ability; damaged: boolean; proficient: boolean }
+export interface DerivedAttack { id: string; name: string; range?: string; ranged?: boolean; bonus: number; damage: string; damageMod: number; damageType: string; notes: string; ability: Ability; damaged: boolean; proficient: boolean }
 
 // ---------- Übung (Proficiency) nach SRD 5.1 ----------
 
@@ -349,6 +349,8 @@ export function effectiveStats(c: Character): EffectiveStats {
       damage: twoHandedUse ? w.versatile! : w.damage,
       damageMod: (offHand ? Math.min(0, mod) : mod) + magic - pen,
       damageType: w.type,
+      range: w.range,
+      ranged: !!w.ranged,
       notes,
       damaged: !!pen,
       proficient,

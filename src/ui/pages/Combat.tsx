@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Swords, Plus, Minus, Play, SkipForward, Trash2, Dices, Flag, Shield, Footprints, Heart, Square, Hand, MousePointer2, BookOpen, Skull, RotateCcw, Users, Zap, Trophy } from 'lucide-react';
+import { Swords, Plus, Minus, Play, SkipForward, Trash2, Dices, Flag, Shield, Footprints, Heart, Square, Hand, MousePointer2, BookOpen, Skull, RotateCcw, Users, Zap, Trophy, ZoomIn, ZoomOut, Maximize } from 'lucide-react';
 import type { Combat, CombatUnit, UnitSide } from '../../core/types';
 import { SQUARE_METERS, formatMeters, hpState, CONDITIONS } from '../../core/rules';
 import { useCampaign, useUpdate, useToast, useDm } from '../../state/store';
@@ -9,12 +9,14 @@ import { PanZoom, type PanZoomHandle } from '../maps/PanZoom';
 import { figureUrl } from '../figure';
 import { ARENAS, ARENA_BY_ID, ARENA_THEMES, TERRAIN, type Terrain } from '../../core/arenas';
 import { ENCOUNTERS, allEnemyTemplates, createCombat, isBlocked } from '../../core/encounters';
-import { advanceTurn, autoEnemyTurn, changeUnitHp, isHostile, nearestFoe, reachableCells, rollInitiativeAll, startCombatNow, turnOrder, unitStats } from '../../state/combat';
+import { colName, cellName } from '../../core/grid';
+import { advanceTurn, autoEnemyTurn, changeUnitHp, isHostile, nearestFoe, placeUnit, reachableCells, rollInitiativeAll, startCombatNow, turnOrder, unitStats } from '../../state/combat';
 import { ArenaPreview, TerrainLayer, TerrainLegend } from '../combat/terrain';
 import { ActionPanel } from '../combat/ActionPanel';
 import { useStore } from '../../state/store';
 
 const CELL = 50;
+const M = 24; // Rand für die Feldbeschriftung (A, B, C … / 1, 2, 3 …)
 const ENEMY_COLORS = ['#c2412f', '#b5562a', '#9a3b5a', '#7d2b1f', '#a3473a'];
 const PLAYER_COLORS = ['#c99a45', '#6475d6', '#5f9440', '#8ea2f0'];
 const AUTO_KEY = 'eldoria-auto-enemies';
@@ -182,15 +184,18 @@ function CombatBoard() {
   const sel = cb.units.find((u) => u.id === selected);
   const actor = sel ?? active;
   const W = cb.cols * CELL, H = cb.rows * CELL;
+  const toGrid = (pt: { x: number; y: number }) => ({ x: pt.x - M, y: pt.y - M });
   const updCombat = (fn: (cbt: Combat) => void) => update((d) => { if (d.combat) fn(d.combat); });
 
-  // Ziel automatisch vorschlagen: nächster Gegner der handelnden Einheit
+  const tUnit = cb.units.find((u) => u.id === target);
+  const targetDown = !!tUnit && unitHp(tUnit).hp <= 0;
+  // Ziel automatisch vorschlagen: nächster Gegner der handelnden Einheit (auch wenn das bisherige Ziel fällt)
   useEffect(() => {
     if (!actor) return;
     const t = cb.units.find((u) => u.id === target);
     if (t && t.id !== actor.id && unitHp(t).hp > 0 && isHostile(actor, t)) return;
     setTarget(nearestFoe(c, actor)?.id ?? null);
-  }, [actor?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [actor?.id, targetDown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const occupiedByUnit = (x: number, y: number, except?: string) => cb.units.some((u) => u.id !== except && u.x === x && u.y === y && unitHp(u).hp > 0);
   const occupied = (x: number, y: number, except?: string) => occupiedByUnit(x, y, except) || isBlocked(cb, x, y);
@@ -208,23 +213,21 @@ function CombatBoard() {
     if (u.x === cx && u.y === cy) return false;
     if (isBlocked(cb, cx, cy)) { toast('Dort steht ein Hindernis.', 'warn'); return false; }
     if (occupiedByUnit(cx, cy, u.id)) { toast('Dieses Feld ist belegt.', 'warn'); return false; }
-    if (u.x === null || u.y === null) {
-      updCombat((x) => { const y = x.units.find((z) => z.id === u.id)!; y.x = cx; y.y = cy; });
-      return true;
-    }
+    if (u.x === null || u.y === null) { placeUnit(u.id, cx, cy, null); return true; }
     const isActive = active?.id === u.id;
     if (isActive && !freeMove) {
       const left = Math.max(0, unitHp(u).speed - u.movedThisTurn);
       const steps = reachableCells(cb, c, u, left).get(`${cx},${cy}`);
       if (steps === undefined) { toast(`Zu weit oder kein freier Weg – noch ${formatMeters(left)} Bewegung übrig. (Für Korrekturen „Freie Bewegung“ aktivieren.)`, 'warn'); return false; }
-      updCombat((x) => { const y = x.units.find((z) => z.id === u.id)!; y.x = cx; y.y = cy; y.movedThisTurn += steps * SQUARE_METERS; });
+      placeUnit(u.id, cx, cy, steps * SQUARE_METERS);
       return true;
     }
-    updCombat((x) => { const y = x.units.find((z) => z.id === u.id)!; y.x = cx; y.y = cy; });
+    placeUnit(u.id, cx, cy, null);
     return true;
   };
 
-  const onTap = (pt: { x: number; y: number }) => {
+  const onTap = (raw: { x: number; y: number }) => {
+    const pt = toGrid(raw);
     const cx = Math.floor(pt.x / CELL), cy = Math.floor(pt.y / CELL);
     if (cx < 0 || cy < 0 || cx >= cb.cols || cy >= cb.rows) return;
     if (tool === 'obstacle') {
@@ -249,11 +252,11 @@ function CombatBoard() {
   const startDrag = (e: React.PointerEvent, u: CombatUnit) => {
     if (tool !== 'move') return;
     e.stopPropagation();
-    const p0 = pz.current!.toSvg(e.clientX, e.clientY);
+    const p0 = toGrid(pz.current!.toSvg(e.clientX, e.clientY));
     let moved = false;
     let last = { x: p0.x, y: p0.y };
     const onMove = (ev: PointerEvent) => {
-      const p = pz.current!.toSvg(ev.clientX, ev.clientY);
+      const p = toGrid(pz.current!.toSvg(ev.clientX, ev.clientY));
       if (!moved && Math.hypot(p.x - p0.x, p.y - p0.y) < CELL * 0.25) return;
       if (!moved) { moved = true; setSelected(u.id); }
       last = p;
@@ -345,17 +348,26 @@ function CombatBoard() {
                 {(Object.keys(TERRAIN) as Terrain[]).map((t) => <option key={t} value={t}>{TERRAIN[t].label}</option>)}
               </select>
             )}
+            <span className="flex gap-1">
+              <button className="btn-icon !h-10 !w-10" aria-label="Hineinzoomen" onClick={() => pz.current?.zoom(0.7)}><ZoomIn size={17} /></button>
+              <button className="btn-icon !h-10 !w-10" aria-label="Herauszoomen" onClick={() => pz.current?.zoom(1.4)}><ZoomOut size={17} /></button>
+              <button className="btn-icon !h-10 !w-10" aria-label="Ganzes Raster zeigen" onClick={() => pz.current?.fit()}><Maximize size={16} /></button>
+            </span>
             <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={freeMove} onChange={(e) => setFreeMove(e.target.checked)} /> Freie Bewegung</label>
             <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={auto} onChange={(e) => { setAuto(e.target.checked); writeAuto(e.target.checked); }} data-testid="auto-enemies" /> Gegner ziehen automatisch</label>
           </div>
           {sel && (
             <div className="mb-2 rounded-xl border border-gold-600/40 bg-ink-850 px-3 py-2 text-sm">
-              <b className="text-gold-300">{sel.name}</b> ausgewählt · {sel.x === null ? 'Tippe auf ein freies Feld, um die Einheit aufzustellen.' : active?.id === sel.id ? `Noch ${formatMeters(remaining)} Bewegung (${Math.floor(remaining / SQUARE_METERS)} Felder) – Figur ziehen oder Feld antippen.` : `Bewegung ${formatMeters(selSpeed)} – nicht am Zug (Verschieben = Korrektur).`}
+              <b className="text-gold-300">{sel.name}</b> {sel.x !== null && <>auf <b data-testid="sel-cell">{cellName(sel.x, sel.y)}</b> </>}ausgewählt · {sel.x === null ? 'Tippe auf ein freies Feld, um die Einheit aufzustellen.' : active?.id === sel.id ? `Noch ${formatMeters(remaining)} Bewegung (${Math.floor(remaining / SQUARE_METERS)} Felder) – Figur ziehen oder Feld antippen.` : `Bewegung ${formatMeters(selSpeed)} – nicht am Zug (Verschieben = Korrektur).`}
             </div>
           )}
-          <PanZoom ref={pz} fit="contain" width={W} height={H} onTap={tool === 'pan' ? undefined : onTap} minZoomW={CELL * 4} className="h-[min(70vh,640px)] min-h-[340px] rounded-2xl border border-gold-700/30 bg-ink-950">
+          <div className="mx-auto max-h-[72vh] w-full" style={{ aspectRatio: `${W + M} / ${H + M}`, maxWidth: `calc(72vh * ${(W + M) / (H + M)})` }}>
+          <PanZoom ref={pz} fit="contain" hideControls width={W + M} height={H + M} onTap={tool === 'pan' ? undefined : onTap} minZoomW={CELL * 4} className="h-full w-full rounded-2xl border border-gold-700/30 bg-ink-950">
             {() => (
               <>
+                {Array.from({ length: cb.cols }, (_, i) => <text key={`c${i}`} x={M + i * CELL + CELL / 2} y={M / 2 + 5} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={13} fontWeight={600} fill="#c9b892">{colName(i)}</text>)}
+                {Array.from({ length: cb.rows }, (_, i) => <text key={`r${i}`} x={M / 2} y={M + i * CELL + CELL / 2 + 5} textAnchor="middle" fontFamily="Inter, sans-serif" fontSize={13} fontWeight={600} fill="#c9b892">{i + 1}</text>)}
+                <g transform={`translate(${M} ${M})`}>
                 <rect width={W} height={H} fill={ground} />
                 {Array.from({ length: cb.cols + 1 }, (_, i) => <line key={`v${i}`} x1={i * CELL} y1={0} x2={i * CELL} y2={H} stroke="#000" strokeOpacity={0.28} strokeWidth={1} />)}
                 {Array.from({ length: cb.rows + 1 }, (_, i) => <line key={`h${i}`} x1={0} y1={i * CELL} x2={W} y2={i * CELL} stroke="#000" strokeOpacity={0.28} strokeWidth={1} />)}
@@ -389,9 +401,11 @@ function CombatBoard() {
                     </g>
                   );
                 })}
+                </g>
               </>
             )}
           </PanZoom>
+          </div>
           <TerrainLegend cb={cb} />
           {unplaced.length > 0 && (
             <div className="mt-2 rounded-xl border border-dashed border-gold-700/40 p-3">
@@ -456,6 +470,7 @@ function UnitRow({ u, active, selected, onSelect, onDamage, onRemove, onInit, dm
         <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={onSelect}>
           <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ background: u.color }} />
           <span className="truncate font-medium">{u.name}</span>
+          <span className="shrink-0 rounded-md border border-gold-700/30 px-1.5 text-[11px] tabular-nums text-parchment-200/70" data-testid="unit-cell">{cellName(u.x, u.y)}</span>
           {u.side === 'enemy' ? <Badge tone="red">Gegner</Badge> : u.side === 'ally' ? <Badge tone="blue">Verbündet</Badge> : <Badge tone="gold">Held</Badge>}
           {down && (u.side === 'enemy' ? <Skull size={14} className="text-blood-400" /> : <Badge tone="red">0 TP</Badge>)}
         </button>

@@ -28,7 +28,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], // .woff nur als Rückfall für alte Browser, nicht offline speichern
         navigateFallback: 'index.html',
       },
     }),

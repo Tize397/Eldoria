@@ -6,7 +6,7 @@ import { APP_VERSION, SCHEMA_VERSION } from '../core/types';
 import { createSeedCampaign } from '../core/seed';
 import { IndexedDbStorage, type StorageAdapter, requestPersistentStorage } from '../data/storage';
 import { uid } from '../core/id';
-import { migrate } from '../core/saveFile';
+import { migrate } from '../core/migrate';
 
 setAutoFreeze(false);
 

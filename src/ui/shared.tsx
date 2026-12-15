@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Heart, Minus, Plus, Shield, Zap, Footprints, Trash2 } from 'lucide-react';
 import type { Character } from '../core/types';
-import { fmtMod, initiative, hpState } from '../core/rules';
-import { changeHp, deleteCharacter } from '../state/actions';
+import { fmtMod, initiative, hpState, deathState, DEATH_LABELS, applyDeathSave } from '../core/rules';
+import { changeHp, deleteCharacter, updateChar } from '../state/actions';
+import { useRoller } from './RollOverlay';
 import { useToast } from '../state/store';
 import { Badge, HpBar, HpWarning, Modal, cn } from './components';
 import { CharacterFigure } from './figure';
@@ -24,8 +25,9 @@ export function HpControl({ ch, compact }: { ch: Character; compact?: boolean })
       </div>
       <HpBar hp={ch.hp} maxHp={ch.maxHp} tempHp={ch.tempHp} />
       <HpWarning hp={ch.hp} maxHp={ch.maxHp} />
+      {ch.hp === 0 && <DeathSaveBlock ch={ch} />}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button className="btn-icon" onClick={() => changeHp(ch.id, -1)} aria-label={`${ch.name}: 1 Lebenspunkt abziehen`} disabled={ch.hp <= 0 && ch.tempHp <= 0}>
+        <button className="btn-icon" onClick={() => changeHp(ch.id, -1)} aria-label={`${ch.name}: 1 Lebenspunkt abziehen`} disabled={deathState(ch) === 'tot' || deathState(ch) === 'stabil'}>
           <Minus size={18} />
         </button>
         <button className="btn-icon" onClick={() => changeHp(ch.id, 1)} aria-label={`${ch.name}: 1 Lebenspunkt hinzufügen`} disabled={ch.hp >= ch.maxHp}>
@@ -97,5 +99,36 @@ export function DeleteHeroButton({ ch, className }: { ch: Character; className?:
         <p className="mt-2 text-xs text-parchment-200/60">Falls ihr es euch anders überlegt: Unter „Spielstand & Claude → Speicherpunkte“ liegen automatische Sicherungen.</p>
       </Modal>
     </>
+  );
+}
+
+export function DeathBoxes({ s, f }: { s: number; f: number }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs" data-testid="death-boxes">
+      <span className="flex items-center gap-1">Erfolge {[0, 1, 2].map((i) => <span key={i} className={cn('h-3.5 w-3.5 rounded-full border-2', i < s ? 'border-moss-400 bg-moss-400' : 'border-moss-500/50')} />)}</span>
+      <span className="flex items-center gap-1">Fehlschläge {[0, 1, 2].map((i) => <span key={i} className={cn('h-3.5 w-3.5 rounded-full border-2', i < f ? 'border-blood-400 bg-blood-400' : 'border-blood-500/50')} />)}</span>
+    </div>
+  );
+}
+
+/** Rettungswürfe gegen den Tod bei 0 TP – auch außerhalb des Kampfs würfelbar. */
+function DeathSaveBlock({ ch }: { ch: Character }) {
+  const roller = useRoller();
+  const toast = useToast();
+  const st = deathState(ch);
+  return (
+    <div className="mt-2 rounded-xl border border-blood-500/40 bg-blood-600/10 px-3 py-2">
+      {st !== 'sterbend' && <div className="text-xs text-blood-400">{DEATH_LABELS[st]}</div>}
+      <DeathBoxes s={ch.deathSaves.successes} f={ch.deathSaves.failures} />
+      {st === 'sterbend' && (
+        <button className="btn-secondary mt-2 !min-h-[38px] text-xs" onClick={() => {
+          const r = roller('W20', { label: 'Rettungswurf gegen den Tod', roller: ch.name, dc: 10 });
+          if (!r) return;
+          let txt = '';
+          updateChar(ch.id, (d) => { txt = applyDeathSave(d, r.natural ?? r.total); });
+          toast(`${ch.name}: ${txt}`, 'info');
+        }} data-testid="death-save-dash">Rettungswurf gegen den Tod würfeln</button>
+      )}
+    </div>
   );
 }

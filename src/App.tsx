@@ -1,18 +1,21 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useStore } from './state/store';
 import { useRoute } from './ui/router';
 import { Layout } from './ui/Layout';
 import { Dashboard } from './ui/pages/Dashboard';
-import { CharactersPage, CharacterPage } from './ui/pages/Characters';
-import { InventoryPage } from './ui/pages/Inventory';
-import { DicePage } from './ui/pages/Dice';
-import { QuestsPage } from './ui/pages/Quests';
-import { JournalPage } from './ui/pages/Journal';
-import { MapsPage, MapPage } from './ui/pages/Maps';
-import { CombatPage } from './ui/pages/Combat';
-import { NpcsPage } from './ui/pages/Npcs';
-import { DmPage } from './ui/pages/DmPanel';
-import { SavePage } from './ui/pages/SaveSync';
+// Seiten werden erst geladen, wenn man sie öffnet – der Start bleibt schlank.
+const CharactersPage = lazy(() => import('./ui/pages/Characters').then((m) => ({ default: m.CharactersPage })));
+const CharacterPage = lazy(() => import('./ui/pages/Characters').then((m) => ({ default: m.CharacterPage })));
+const InventoryPage = lazy(() => import('./ui/pages/Inventory').then((m) => ({ default: m.InventoryPage })));
+const DicePage = lazy(() => import('./ui/pages/Dice').then((m) => ({ default: m.DicePage })));
+const QuestsPage = lazy(() => import('./ui/pages/Quests').then((m) => ({ default: m.QuestsPage })));
+const JournalPage = lazy(() => import('./ui/pages/Journal').then((m) => ({ default: m.JournalPage })));
+const MapsPage = lazy(() => import('./ui/pages/Maps').then((m) => ({ default: m.MapsPage })));
+const MapPage = lazy(() => import('./ui/pages/Maps').then((m) => ({ default: m.MapPage })));
+const CombatPage = lazy(() => import('./ui/pages/Combat').then((m) => ({ default: m.CombatPage })));
+const NpcsPage = lazy(() => import('./ui/pages/Npcs').then((m) => ({ default: m.NpcsPage })));
+const DmPage = lazy(() => import('./ui/pages/DmPanel').then((m) => ({ default: m.DmPage })));
+const SavePage = lazy(() => import('./ui/pages/SaveSync').then((m) => ({ default: m.SavePage })));
 import { EmptyState } from './ui/components';
 
 export function App() {
@@ -61,5 +64,5 @@ export function App() {
     case 'spielstand': page = <SavePage />; break;
     default: page = <EmptyState title="Seite nicht gefunden" action={<a className="btn-secondary" href="#/">Zur Übersicht</a>} />;
   }
-  return <Layout route={r0 ?? ''}>{page}</Layout>;
+  return <Layout route={r0 ?? ''}><Suspense fallback={<div className="p-8 text-center text-sm text-parchment-200/50">Lade …</div>}>{page}</Suspense></Layout>;
 }

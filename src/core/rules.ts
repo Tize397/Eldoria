@@ -221,3 +221,67 @@ export function gridDistanceMeters(ax: number, ay: number, bx: number, by: numbe
 export function formatMeters(m: number): string {
   return `${m.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m`;
 }
+
+// ---------- Lebenspunkte und Rettungswürfe gegen den Tod (SRD 5.1) ----------
+
+export type DeathState = 'lebt' | 'sterbend' | 'stabil' | 'tot';
+
+export function deathState(c: Pick<Character, 'hp' | 'deathSaves'>): DeathState {
+  if (c.hp > 0) return 'lebt';
+  if (c.deathSaves.failures >= 3) return 'tot';
+  if (c.deathSaves.successes >= 3) return 'stabil';
+  return 'sterbend';
+}
+
+export const DEATH_LABELS: Record<DeathState, string> = { lebt: '', sterbend: 'bewusstlos – Rettungswürfe gegen den Tod', stabil: 'bewusstlos, aber stabil', tot: 'tot' };
+
+/**
+ * Schaden oder Heilung auf einen Helden anwenden – inklusive der Regeln bei 0 TP:
+ * - fällt der Held auf 0, beginnen die Rettungswürfe neu; Restschaden ≥ max. TP = sofort tot
+ * - Schaden bei 0 TP = 1 Fehlschlag (kritischer Treffer: 2); Schaden ≥ max. TP = tot
+ * - jede Heilung setzt die Rettungswürfe zurück
+ */
+export function applyHpChange(c: Pick<Character, 'hp' | 'tempHp' | 'maxHp' | 'deathSaves'>, delta: number, opts: { crit?: boolean } = {}): string | null {
+  if (!delta) return null;
+  if (delta > 0) {
+    if (c.deathSaves.failures >= 3) return null; // Tote heilt man nicht mit Tränken
+    if (c.hp === 0) c.deathSaves = { successes: 0, failures: 0 };
+    c.hp = applyHealing(c.hp, c.maxHp, delta);
+    return null;
+  }
+  const dmg = -delta;
+  if (c.hp === 0) {
+    if (c.deathSaves.failures >= 3) return null;
+    const fromTemp = Math.min(c.tempHp, dmg);
+    c.tempHp -= fromTemp;
+    const rest = dmg - fromTemp;
+    if (!rest) return null;
+    const failures = rest >= c.maxHp ? 3 : Math.min(3, c.deathSaves.failures + (opts.crit ? 2 : 1));
+    c.deathSaves = { successes: c.deathSaves.successes >= 3 ? 0 : c.deathSaves.successes, failures };
+    return failures >= 3 ? 'stirbt' : `Fehlschlag beim Rettungswurf gegen den Tod (${failures}/3)`;
+  }
+  const before = c.hp;
+  const tempBefore = c.tempHp;
+  const r = applyDamage(c.hp, c.tempHp, dmg);
+  c.hp = r.hp;
+  c.tempHp = r.tempHp;
+  if (before > 0 && c.hp === 0) {
+    const overflow = dmg - Math.min(tempBefore, dmg) - before;
+    c.deathSaves = { successes: 0, failures: overflow >= c.maxHp ? 3 : 0 };
+    return c.deathSaves.failures >= 3 ? 'stirbt sofort (massiver Schaden)' : 'fällt bewusstlos zu Boden';
+  }
+  return null;
+}
+
+/** Ergebnis eines Rettungswurfs gegen den Tod (natürlicher W20) anwenden. */
+export function applyDeathSave(c: Pick<Character, 'hp' | 'deathSaves'>, nat: number): string {
+  if (nat === 20) { c.hp = 1; c.deathSaves = { successes: 0, failures: 0 }; return 'Natürliche 20 – steht mit 1 TP wieder auf!'; }
+  const ds = { ...c.deathSaves };
+  if (nat === 1) ds.failures = Math.min(3, ds.failures + 2);
+  else if (nat >= 10) ds.successes = Math.min(3, ds.successes + 1);
+  else ds.failures = Math.min(3, ds.failures + 1);
+  c.deathSaves = ds;
+  if (ds.failures >= 3) return `${nat} – dritter Fehlschlag: tot.`;
+  if (ds.successes >= 3) return `${nat} – dritter Erfolg: stabil (bewusstlos, stirbt aber nicht).`;
+  return `${nat} – ${nat === 1 ? 'natürliche 1: zwei Fehlschläge' : nat >= 10 ? 'Erfolg' : 'Fehlschlag'} (Erfolge ${ds.successes}/3, Fehlschläge ${ds.failures}/3).`;
+}

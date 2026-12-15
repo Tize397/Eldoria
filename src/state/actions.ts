@@ -2,7 +2,7 @@
 import { useStore } from './store';
 import type { Campaign, Character, Item, ItemCondition, RollMode } from '../core/types';
 import { equipItem, unequipItem } from '../core/equipment';
-import { applyDamage, applyHealing } from '../core/rules';
+import { applyHpChange } from '../core/rules';
 import { roll } from '../core/dice';
 import { uid } from '../core/id';
 
@@ -19,18 +19,12 @@ export function updateChar(id: string, fn: (ch: Character) => void) {
   });
 }
 
-/** delta < 0 = Schaden (zuerst temporäre TP), delta > 0 = Heilung (max. bis Maximum) */
-export function changeHp(id: string, delta: number) {
-  updateChar(id, (ch) => {
-    if (delta < 0) {
-      const r = applyDamage(ch.hp, ch.tempHp, -delta);
-      ch.hp = r.hp;
-      ch.tempHp = r.tempHp;
-    } else {
-      if (ch.hp === 0 && delta > 0) ch.deathSaves = { successes: 0, failures: 0 };
-      ch.hp = applyHealing(ch.hp, ch.maxHp, delta);
-    }
-  });
+/** delta < 0 = Schaden (zuerst temporäre TP), delta > 0 = Heilung (max. bis Maximum).
+ *  Bei 0 TP gelten die Regeln für Rettungswürfe gegen den Tod. Liefert einen Hinweistext oder null. */
+export function changeHp(id: string, delta: number, opts: { crit?: boolean } = {}): string | null {
+  let note: string | null = null;
+  updateChar(id, (ch) => { note = applyHpChange(ch, delta, opts); });
+  return note;
 }
 
 export type InvRef = 'party' | string; // 'party' oder Charakter-ID

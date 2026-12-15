@@ -1,0 +1,35 @@
+// Beispiel des Änderungsprotokolls für Claude (ohne Zod, für die Zusammenfassung).
+export const CHANGE_FORMAT_HELP = `{
+  "format": "eldoria-changes",
+  "version": 1,
+  "note": "Kurze Beschreibung der Szene",
+  "changes": [
+    { "op": "hp", "character": "<Name>", "delta": -5 },
+    { "op": "gold", "target": "Gruppe", "delta": 25 },
+    { "op": "xp", "character": "<Name>", "delta": 50 },
+    { "op": "addItem", "target": "<Name oder Gruppe>", "item": { "name": "Heiltrank", "quantity": 1 } },
+    { "op": "addItem", "target": "<Name>", "item": { "name": "Langschwert +1", "magicBonus": 1 }, "equip": true },
+    { "op": "removeItem", "target": "<Name oder Gruppe>", "item": "Fackel", "quantity": 1 },
+    { "op": "condition", "character": "<Name>", "add": "Vergiftet" },
+    { "op": "spellSlot", "character": "<Name>", "level": 1, "delta": -1 },
+    { "op": "resource", "name": "Rationen", "delta": -2 },
+    { "op": "discoverLocation", "location": "<Ortsname>" },
+    { "op": "moveParty", "location": "<Ortsname>" },
+    { "op": "addLocation", "name": "<Neuer Ort>", "type": "ruin", "x": 800, "y": 500, "description": "..." },
+    { "op": "addQuest", "quest": { "title": "...", "description": "...", "giver": "...", "reward": "...", "location": "..." } },
+    { "op": "questStatus", "quest": "<Titel>", "status": "abgeschlossen" },
+    { "op": "addJournal", "title": "...", "text": "..." },
+    { "op": "addNpc", "npc": { "name": "...", "description": "...", "relation": "neutral", "secrets": "..." } },
+    { "op": "updateNpc", "npc": "<Name>", "relation": "freundlich", "addKnownInfo": "..." },
+    { "op": "setChapter", "chapter": "Kapitel 2 – ..." },
+    { "op": "setIngameDate", "date": "5. Tag des Erntemonds" },
+    { "op": "equip", "character": "<Name>", "item": "Kettenhemd", "equipped": true },
+    { "op": "itemCondition", "target": "<Name oder Gruppe>", "item": "Holzschild", "condition": "beschaedigt" },
+    { "op": "addTask", "text": "..." },
+    { "op": "completeTask", "text": "..." },
+    { "op": "startCombat", "name": "Goblin-Hinterhalt", "arena": "wald-1", "enemies": [{ "name": "Goblin", "count": 2 }], "positions": { "Goblin 1": "M3", "Goblin 2": "N8" } },
+    { "op": "moveUnit", "unit": "Goblin 2", "to": "K7" },
+    { "op": "unitHp", "unit": "Goblin 1", "delta": -4 },
+    { "op": "endCombat" }
+  ]
+}`;

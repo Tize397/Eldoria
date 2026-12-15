@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ZoomIn, ZoomOut, Maximize } from 'lucide-react';
 
 export interface View { x: number; y: number; w: number; h: number }
-export interface PanZoomHandle { fit: () => void; centerOn: (x: number, y: number, zoomW?: number) => void; toSvg: (clientX: number, clientY: number) => { x: number; y: number } }
+export interface PanZoomHandle { zoom: (f: number) => void; fit: () => void; centerOn: (x: number, y: number, zoomW?: number) => void; toSvg: (clientX: number, clientY: number) => { x: number; y: number } }
 
 interface Props {
   width: number;
@@ -15,13 +15,14 @@ interface Props {
   overlay?: ReactNode;
   focus?: { x: number; y: number }; // Startpunkt im Hochformat (z. B. Position der Gruppe)
   fit?: 'auto' | 'contain'; // 'contain' zeigt immer die ganze Fläche (z. B. Kampfraster)
+  hideControls?: boolean; // Zoomknöpfe nicht über die Fläche legen (z. B. Kampfraster: Knöpfe in der Werkzeugleiste)
 }
 
 /**
  * Zoom- und verschiebbare SVG-Fläche. Funktioniert mit Maus (Ziehen, Mausrad),
  * Touch (ein Finger verschieben, zwei Finger zoomen) und Tasten (+/−).
  */
-export const PanZoom = forwardRef<PanZoomHandle, Props>(function PanZoom({ width, height, children, onTap, className, minZoomW, overlay, focus, fit: fitMode = 'auto' }, ref) {
+export const PanZoom = forwardRef<PanZoomHandle, Props>(function PanZoom({ width, height, children, onTap, className, minZoomW, overlay, focus, fit: fitMode = 'auto', hideControls }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, w: width, h: height });
   const viewRef = useRef(view);
@@ -72,7 +73,8 @@ export const PanZoom = forwardRef<PanZoomHandle, Props>(function PanZoom({ width
     const h = (w / width) * height;
     apply({ x: x - w / 2, y: y - h / 2, w, h });
   }, [apply, width, height]);
-  useImperativeHandle(ref, () => ({ fit, centerOn, toSvg }), [fit, centerOn, toSvg]);
+  const zoom = useCallback((f: number) => { const r = box.current!.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, f); }, [zoomAt]);
+  useImperativeHandle(ref, () => ({ zoom, fit, centerOn, toSvg }), [zoom, fit, centerOn, toSvg]);
   // Startansicht: im Querformat ganze Karte, im Hochformat (Smartphone) kartenhoch und auf den Fokus zentriert
   useLayoutEffect(() => {
     const r = box.current?.getBoundingClientRect();
@@ -173,12 +175,12 @@ export const PanZoom = forwardRef<PanZoomHandle, Props>(function PanZoom({ width
           {children(k)}
         </svg>
       </div>
-      <div className="absolute right-3 top-3 flex flex-col gap-1.5">
+      {!hideControls && <div className="absolute right-3 top-3 flex flex-col gap-1.5">
         {[{ I: ZoomIn, f: 0.7, l: 'Hineinzoomen' }, { I: ZoomOut, f: 1.4, l: 'Herauszoomen' }].map(({ I, f, l }) => (
           <button key={l} className="btn-icon bg-ink-900/85 backdrop-blur" aria-label={l} onClick={() => { const r = box.current!.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, f); }}><I size={18} /></button>
         ))}
         <button className="btn-icon bg-ink-900/85 backdrop-blur" aria-label="Ganze Karte zeigen" onClick={fit}><Maximize size={17} /></button>
-      </div>
+      </div>}
       {overlay}
     </div>
   );

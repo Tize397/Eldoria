@@ -99,6 +99,7 @@ def run():
         # 4. Inventargegenstände hinzufügen (+ verschieben)
         page.goto(URL + "#/inventar")
         inv = page.get_by_test_id("inventory-party")
+        expect(inv.get_by_test_id("item-row").first).to_be_visible()   # Seite wird erst bei Bedarf geladen
         n0 = inv.get_by_test_id("item-row").count()
         page.get_by_test_id("add-item-party").click()
         page.get_by_test_id("item-name").fill("Kletterhaken")
@@ -151,6 +152,13 @@ def run():
         expect(page.get_by_test_id("dice-log").locator("li")).to_have_count(1)
         page.screenshot(path=f"{SHOTS}/05-wuerfel.png")
         ok(f"6. Würfelwurf 1W20+2W6 = {total}, protokolliert")
+        page.get_by_test_id("probe-open").click()
+        page.get_by_role("button", name=re.compile("Klettern")).click()
+        page.get_by_test_id("probe-dc").fill("12")
+        page.get_by_test_id("probe-roll").click()
+        expect(page.get_by_test_id("probe-result")).to_contain_text(re.compile("geschafft"))
+        page.keyboard.press("Escape")
+        ok("   Proben-Assistent: „Klettern“ → Athletik gegen SG 12")
 
         # 7. + 8. Kampf: eigene Zusammenstellung, aufstellen, Initiative, ziehen
         page.goto(URL + "#/kampf")
@@ -202,46 +210,102 @@ def run():
         page.get_by_test_id("combat-end").click()
         page.get_by_test_id("end-no-journal").click()
 
-        # Schnellstart einer fertigen Begegnung + Aktionsleiste
+        # Schnellstart einer fertigen Begegnung
         page.get_by_test_id("combat-new").click()
         page.locator('[data-testid=encounter][data-id="goblin-wald"]').click()
         page.get_by_test_id("combat-quickstart").click()
         expect(page.get_by_test_id("combat-round")).to_be_visible()
         expect(page.get_by_test_id("action-panel")).to_be_visible()
-        # bis ein Held am Zug ist (Gegner ziehen automatisch)
-        for _ in range(6):
-            if page.get_by_test_id("active-unit").inner_text() in ("Kael", "Lyra"): break
-            page.get_by_test_id("next-turn").click()
-        hero = page.get_by_test_id("active-unit").inner_text()
-        page.locator('[data-testid=unit-row][data-name="%s"] button' % hero).first.click()
-        target = page.get_by_test_id("target-select")
-        expect(target).not_to_have_value("")
-        log_before = page.get_by_test_id("combat-log").locator("li").count()
-        if hero == "Kael":
+        expect(page.get_by_test_id("combat-log")).to_contain_text("Aufstellung")
+        ok("   Schnellstart „Goblin-Hinterhalt“: aufgestellt, Initiative, Kampf läuft (Aufstellung mit Feldern im Protokoll)")
+
+        # Claude setzt per Protokoll einen neuen Kampf mit festen Feldern – der offene wird ersetzt
+        page.goto(URL + "#/spielstand")
+        prot = {"format": "eldoria-changes", "version": 1, "changes": [
+            {"op": "startCombat", "name": "Lichtung", "arena": "wald-1", "enemies": [{"name": "Goblin", "count": 2}], "positions": {"Kael": "E5", "Lyra": "C5", "Goblin 1": "F5", "Goblin 2": "K8"}},
+            {"op": "moveUnit", "unit": "Goblin 2", "to": "J8"},
+            {"op": "moveUnit", "unit": "Goblin 2", "to": "C1"},
+        ]}
+        page.get_by_test_id("changes-input").fill(json.dumps(prot))
+        page.get_by_test_id("changes-check").click()
+        expect(page.get_by_test_id("change-ok")).to_have_count(2)
+        expect(page.get_by_test_id("change-rejected")).to_have_count(1)
+        expect(page.get_by_test_id("change-ok").first).to_contain_text("Ersetzt den offenen Kampf")
+        page.get_by_test_id("changes-apply").click()
+        expect(page.get_by_text(re.compile(r"Änderung\(en\) übernommen"))).to_be_visible()
+        page.goto(URL + "#/kampf")
+        cellof = lambda n: page.locator(f'[data-testid=unit-row][data-name="{n}"]').get_by_test_id("unit-cell").inner_text()
+        expect(page.locator('[data-testid=unit-row][data-name="Goblin 2"]')).to_be_visible()
+        got = (cellof("Kael"), cellof("Lyra"), cellof("Goblin 1"), cellof("Goblin 2"))
+        assert got == ("E5", "C5", "F5", "J8"), got
+        ok("   Protokoll: Kampf mit Feldern (Kael E5, Goblin 1 F5 …) ersetzt offenen Kampf; Baumfeld C1 abgelehnt")
+        page.get_by_label("Gegner ziehen automatisch").uncheck()
+        page.get_by_test_id("roll-initiative").click()
+        page.get_by_test_id("combat-start").click()
+        # Kael greift Goblin 1 im Nahkampf an – Angriff und Schaden sind getrennte Knöpfe
+        page.locator('[data-testid=unit-row][data-name="Kael"] button').first.click()
+        def pick_target(name):
+            sel = page.get_by_test_id("target-select")
+            val = sel.locator("option", has_text=re.compile("^" + name + " ")).first.get_attribute("value")
+            sel.select_option(val)
+        pick_target("Goblin 1")
+        hit = False
+        for _ in range(12):
             page.get_by_test_id("hero-attack").first.click()
-        else:
-            page.get_by_test_id("hero-spell").filter(has_text="Feuerpfeil").click()
-        expect(page.get_by_test_id("action-result")).to_contain_text(re.compile("trifft|verfehlt"))
-        res_txt = page.get_by_test_id("action-result").inner_text()
-        assert page.get_by_test_id("combat-log").locator("li").count() > log_before
+            expect(page.get_by_test_id("action-result")).to_contain_text("Nahkampf, 1,5 m")
+            if page.get_by_test_id("roll-damage").count():
+                hit = True
+                expect(page.get_by_test_id("hero-attack").first).to_be_disabled()
+                hp0 = page.locator('[data-testid=unit-row][data-name="Goblin 1"]').get_by_test_id("unit-hp").inner_text()
+                assert hp0.strip().endswith("7/7"), hp0   # Schaden erst nach dem zweiten Knopf
+                page.get_by_test_id("roll-damage").click()
+                expect(page.get_by_test_id("action-result")).to_contain_text("Schaden")
+                break
+        assert hit, "Kael hat in 12 Versuchen nicht getroffen"
         page.screenshot(path=f"{SHOTS}/06b-kampf-aktion.png")
-        ok(f"   Schnellstart „Goblin-Hinterhalt“; {hero} greift über die Aktionsleiste an: {res_txt[:80]}")
-        # Gegnerzug automatisch
-        page.get_by_label("Gegner ziehen automatisch").check()
-        n_log = page.get_by_test_id("combat-log").locator("li").count()
-        page.get_by_test_id("next-turn").click()
-        page.wait_for_timeout(200)
-        assert page.get_by_test_id("combat-log").locator("li").count() > n_log
-        page.get_by_test_id("combat-probe").click()
-        expect(page.get_by_test_id("probe-intents")).to_be_visible()
-        page.get_by_role("button", name=re.compile("Klettern")).click()
-        page.get_by_test_id("probe-dc").fill("12")
-        page.get_by_test_id("probe-roll").click()
-        expect(page.get_by_test_id("probe-result")).to_contain_text(re.compile("geschafft"))
-        page.keyboard.press("Escape")
-        ok("   Gegnerzüge laufen automatisch; Proben-Assistent würfelt Athletik gegen SG 12")
-        page.get_by_test_id("combat-end").click()
-        page.get_by_test_id("end-no-journal").click()
+        ok("   Angriff würfeln → Treffer → Schaden würfeln: getrennte Knöpfe, Schaden erst nach dem zweiten Wurf")
+        # Reichweite: Langschwert gegen Goblin 2 auf J8 geht nicht
+        pick_target("Goblin 2")
+        expect(page.get_by_test_id("hero-attack").first).to_contain_text("nicht in Nahkampfreichweite")
+        # Lyra: Feuerpfeil auf Goblin 2 (Fernkampf)
+        page.locator('[data-testid=unit-row][data-name="Lyra"] button').first.click()
+        pick_target("Goblin 2")
+        page.get_by_test_id("hero-spell").filter(has_text="Feuerpfeil").click()
+        expect(page.get_by_test_id("action-result")).to_contain_text("Fernkampf, 10,5 m")
+        if page.get_by_test_id("roll-damage").count(): page.get_by_test_id("roll-damage").click()
+        ok("   Reichweite geprüft: Langschwert erreicht J8 nicht, Feuerpfeil von C5 nach J8 (10,5 m) als Fernkampf")
+        # Rettungswürfe gegen den Tod
+        krow = page.locator('[data-testid=unit-row][data-name="Kael"]')
+        khp = int(krow.get_by_test_id("unit-hp").inner_text().strip().split("/")[0])
+        krow.get_by_test_id("unit-amount").fill(str(khp))   # genau auf 0 – mehr als max. TP Restschaden wäre sofort tödlich
+        krow.get_by_test_id("unit-damage").click()
+        krow.locator("button").first.click()
+        expect(page.get_by_test_id("death-saves")).to_be_visible()
+        page.get_by_test_id("death-save-roll").click()
+        expect(page.get_by_test_id("combat-log")).to_contain_text("Rettungswurf gegen den Tod")
+        krow.get_by_test_id("unit-amount").fill("5")
+        krow.get_by_role("button", name="Heilen", exact=True).click()
+        expect(page.get_by_test_id("death-saves")).to_have_count(0)
+        ok("   Held bei 0 TP: Rettungswurf gegen den Tod gewürfelt, Heilung weckt ihn wieder")
+        # Zusammenfassung für Claude enthält Positionen und Textkarte
+        page.goto(URL + "#/spielstand")
+        page.get_by_test_id("copy-summary").click()
+        clip = page.evaluate("navigator.clipboard.readText()")
+        assert "Laufender Kampf" in clip and "Kael (Held) auf E5" in clip and "Karte (Zahl = Einheit" in clip, clip[:300]
+        ok("   Zusammenfassung enthält den offenen Kampf mit Feldern und Textkarte")
+        # Spieltisch zeigt den offenen Kampf
+        page.goto(URL)
+        expect(page.get_by_test_id("panel-kampf")).to_be_visible()
+        expect(page.get_by_test_id("combat-mini")).to_be_visible()
+        page.get_by_test_id("toggle-kampf").click()
+        expect(page.get_by_test_id("details-kampf")).to_contain_text("E5")
+        page.screenshot(path=f"{SHOTS}/06c-spieltisch-kampf.png", full_page=True)
+        endb = page.get_by_test_id("panel-kampf").get_by_role("button", name="Kampf beenden")
+        endb.click()
+        expect(endb).to_contain_text("wirklich")
+        endb.click()
+        expect(page.get_by_test_id("panel-kampf")).to_have_count(0)
+        ok("   Spieltisch: offener Kampf mit Mini-Raster und Feldern, dort beendet")
 
         # 9. Quest erstellen und abschließen
         page.goto(URL + "#/quests")
@@ -429,13 +493,26 @@ def run():
         page.goto(URL)
         expect(page.get_by_test_id("character-card")).to_have_count(3)
         card = page.get_by_test_id("character-card").filter(has_text="Wegwerf")
+        card.get_by_test_id("toggle-hero").click()
+        expect(card.get_by_test_id("hero-details")).to_be_visible()
         card.get_by_test_id("delete-hero").click()
         page.get_by_role("button", name="Abbrechen").click()
         expect(page.get_by_test_id("character-card")).to_have_count(3)
         card.get_by_test_id("delete-hero").click()
         page.get_by_test_id("delete-hero-confirm").click()
         expect(page.get_by_test_id("character-card")).to_have_count(2)
-        ok("   Held in der Übersicht gelöscht – erst nach Bestätigung")
+        ok("   Held auf dem Spieltisch (aufgeklappt) gelöscht – erst nach Bestätigung")
+        # Spieltisch: aufklappen, merken, zuklappen
+        page.get_by_test_id("toggle-quests").click()
+        page.get_by_test_id("toggle-karte").click()
+        expect(page.get_by_test_id("details-quests")).to_be_visible()
+        page.screenshot(path=f"{SHOTS}/16-spieltisch-offen.png", full_page=True)
+        page.reload()
+        expect(page.get_by_test_id("details-quests")).to_be_visible()
+        page.get_by_test_id("close-all").click()
+        expect(page.get_by_test_id("details-quests")).to_have_count(0)
+        page.screenshot(path=f"{SHOTS}/17-spieltisch-zu.png", full_page=True)
+        ok("   Spieltisch: Details aufklappen, bleibt nach Neuladen offen, „Alles zuklappen“")
 
         # Screenshots weiterer Ansichten (Desktop)
         page.get_by_test_id("dm-toggle").first.click()

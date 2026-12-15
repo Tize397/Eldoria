@@ -2,11 +2,12 @@
 // Ablauf: parseChangeFile → evaluateChanges (Vorschau, Plausibilitätsprüfung) → applyChanges (nur gültige).
 import { z } from 'zod';
 import type { Campaign, Character, Item, ItemCategory, MarkerType, QuestStatus, NpcRelation, NpcStatus } from './types';
-import { applyDamage, applyHealing, levelForXp } from './rules';
+import { applyHpChange, gridDistanceMeters, levelForXp } from './rules';
 import { uid } from './id';
 import { item as makeItem } from './seed';
 import { equipItem, unequipItem, detectGear } from './equipment';
-import { createCombat, findTemplate } from './encounters';
+import { createCombat, findTemplate, isBlocked } from './encounters';
+import { cellName, colName, parseCell } from './grid';
 import { findCatalog, itemFromCatalog } from './catalog';
 import { findArena } from './arenas';
 
@@ -46,7 +47,9 @@ export const changeSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('setIngameDate'), date: z.string().min(1).max(80) }),
   z.object({ op: z.literal('addTask'), text: z.string().min(1).max(300) }),
   z.object({ op: z.literal('completeTask'), text: z.string().min(1).max(300) }),
-  z.object({ op: z.literal('startCombat'), name: z.string().max(80).optional(), arena: z.string().max(80).optional(), enemies: z.array(z.object({ name, count: z.number().int().min(1).max(12) })).min(1).max(8) }),
+  z.object({ op: z.literal('startCombat'), name: z.string().max(80).optional(), arena: z.string().max(80).optional(), enemies: z.array(z.object({ name, count: z.number().int().min(1).max(12) })).min(1).max(8), positions: z.record(z.string().max(80), z.string().max(4)).optional() }),
+  z.object({ op: z.literal('moveUnit'), unit: name, to: z.string().max(4) }),
+  z.object({ op: z.literal('unitHp'), unit: name, delta: z.number().int().min(-999).max(999) }),
   z.object({ op: z.literal('endCombat') }),
   z.object({ op: z.literal('equip'), character: target, item: name, equipped: z.boolean().optional() }),
   z.object({ op: z.literal('itemCondition'), target, item: name, condition: z.enum(['intakt', 'beschaedigt', 'zerstoert']) }),
@@ -141,8 +144,7 @@ function step(c: Campaign, ch: Change): { summary: string } {
     case 'hp': {
       const p = needChar(ch.character);
       const before = p.hp;
-      if (ch.delta < 0) Object.assign(p, applyDamage(p.hp, p.tempHp, -ch.delta));
-      else p.hp = applyHealing(p.hp, p.maxHp, ch.delta);
+      applyHpChange(p, ch.delta);
       if (ch.delta < 0 && -ch.delta > p.maxHp * 3) fail(`Unplausibel: ${-ch.delta} Schaden bei nur ${p.maxHp} max. TP`);
       return { summary: `${p.name}: Lebenspunkte ${before} → ${p.hp} (${ch.delta > 0 ? '+' : ''}${ch.delta})` };
     }
@@ -339,12 +341,50 @@ function step(c: Campaign, ch: Change): { summary: string } {
       return { summary: `Aufgabe erledigt: ${t.text}` };
     }
     case 'startCombat': {
-      if (c.combat?.started) fail('Es läuft bereits ein Kampf – erst beenden');
       if (!c.characters.length) fail('Es gibt noch keine Helden');
       const arena = ch.arena ? findArena(ch.arena) ?? fail(`Arena „${ch.arena}“ nicht gefunden`) : undefined;
       ch.enemies.forEach((e) => findTemplate(c, e.name) ?? fail(`Gegner „${e.name}“ unbekannt`));
-      c.combat = createCombat(c, { name: ch.name, arena: arena?.id, enemies: ch.enemies });
-      return { summary: `Kampf vorbereitet: ${arena?.name ?? 'Leeres Feld'} – ${ch.enemies.map((e) => `${e.count}× ${e.name}`).join(', ')}` };
+      const old = c.combat;
+      const cb = createCombat(c, { name: ch.name, arena: arena?.id, enemies: ch.enemies });
+      const placed: string[] = [];
+      Object.entries(ch.positions ?? {}).forEach(([unitName, field]) => {
+        const u = cb.units.find((x) => norm(x.name) === norm(unitName)) ?? fail(`Einheit „${unitName}“ gibt es in diesem Kampf nicht`);
+        const p = parseCell(field);
+        if (!p || p.x >= cb.cols || p.y >= cb.rows || p.x < 0 || p.y < 0) fail(`Feld „${field}“ liegt nicht in der Arena (Spalten A–${colName(cb.cols - 1)}, Zeilen 1–${cb.rows})`);
+        if (isBlocked(cb, p!.x, p!.y)) fail(`Feld ${field.toUpperCase()} ist durch Gelände blockiert`);
+        if (placed.includes(cellName(p!.x, p!.y))) fail(`Feld ${field.toUpperCase()} ist doppelt vergeben`);
+        const other = cb.units.find((x) => x !== u && x.x === p!.x && x.y === p!.y);
+        if (other) { other.x = u.x; other.y = u.y; } // Plätze tauschen
+        u.x = p!.x; u.y = p!.y;
+        placed.push(cellName(p!.x, p!.y));
+      });
+      c.combat = cb;
+      const where = cb.units.map((u) => `${u.name} ${cellName(u.x, u.y)}`).join(', ');
+      return { summary: `${old ? `Ersetzt den offenen Kampf „${old.name}“${old.started ? ` (Runde ${old.round})` : ''}. ` : ''}Kampf vorbereitet: ${arena?.name ?? 'Leeres Feld'} – ${ch.enemies.map((e) => `${e.count}× ${e.name}`).join(', ')}. Aufstellung: ${where}` };
+    }
+    case 'moveUnit': {
+      const cb = c.combat ?? fail('Es läuft kein Kampf');
+      const u = cb.units.find((x) => norm(x.name) === norm(ch.unit)) ?? fail(`Einheit „${ch.unit}“ gibt es im Kampf nicht`);
+      const p = parseCell(ch.to);
+      if (!p || p.x >= cb.cols || p.y >= cb.rows || p.x < 0 || p.y < 0) fail(`Feld „${ch.to}“ liegt nicht in der Arena (Spalten A–${colName(cb.cols - 1)}, Zeilen 1–${cb.rows})`);
+      if (isBlocked(cb, p!.x, p!.y)) fail(`Feld ${ch.to.toUpperCase()} ist durch Gelände blockiert`);
+      const other = cb.units.find((x) => x !== u && x.x === p!.x && x.y === p!.y && (x.characterId ? (c.characters.find((h) => h.id === x.characterId)?.hp ?? 0) > 0 : x.hp > 0));
+      if (other) fail(`Auf ${ch.to.toUpperCase()} steht bereits ${other.name}`);
+      const from = cellName(u.x, u.y);
+      const dist = u.x !== null && u.y !== null ? gridDistanceMeters(u.x, u.y, p!.x, p!.y) : 0;
+      u.x = p!.x; u.y = p!.y;
+      return { summary: `${u.name}: ${from} → ${cellName(p!.x, p!.y)}${dist ? ` (${dist.toLocaleString('de-DE')} m)` : ''}` };
+    }
+    case 'unitHp': {
+      const cb = c.combat ?? fail('Es läuft kein Kampf');
+      const u = cb.units.find((x) => norm(x.name) === norm(ch.unit)) ?? fail(`Einheit „${ch.unit}“ gibt es im Kampf nicht`);
+      if (u.characterId) {
+        const hero = c.characters.find((h) => h.id === u.characterId)!;
+        applyHpChange(hero, ch.delta);
+        return { summary: `${u.name}: ${ch.delta > 0 ? '+' : ''}${ch.delta} TP → ${hero.hp}/${hero.maxHp}` };
+      }
+      u.hp = Math.max(0, Math.min(u.maxHp, u.hp + ch.delta));
+      return { summary: `${u.name}: ${ch.delta > 0 ? '+' : ''}${ch.delta} TP → ${u.hp}/${u.maxHp}${u.hp === 0 ? ' (besiegt)' : ''}` };
     }
     case 'endCombat': {
       if (!c.combat) fail('Es läuft kein Kampf');
@@ -395,35 +435,4 @@ function describeRaw(raw: unknown): string {
   }
 }
 
-export const CHANGE_FORMAT_HELP = `{
-  "format": "eldoria-changes",
-  "version": 1,
-  "note": "Kurze Beschreibung der Szene",
-  "changes": [
-    { "op": "hp", "character": "<Name>", "delta": -5 },
-    { "op": "gold", "target": "Gruppe", "delta": 25 },
-    { "op": "xp", "character": "<Name>", "delta": 50 },
-    { "op": "addItem", "target": "<Name oder Gruppe>", "item": { "name": "Heiltrank", "quantity": 1 } },
-    { "op": "addItem", "target": "<Name>", "item": { "name": "Langschwert +1", "magicBonus": 1 }, "equip": true },
-    { "op": "removeItem", "target": "<Name oder Gruppe>", "item": "Fackel", "quantity": 1 },
-    { "op": "condition", "character": "<Name>", "add": "Vergiftet" },
-    { "op": "spellSlot", "character": "<Name>", "level": 1, "delta": -1 },
-    { "op": "resource", "name": "Rationen", "delta": -2 },
-    { "op": "discoverLocation", "location": "<Ortsname>" },
-    { "op": "moveParty", "location": "<Ortsname>" },
-    { "op": "addLocation", "name": "<Neuer Ort>", "type": "ruin", "x": 800, "y": 500, "description": "..." },
-    { "op": "addQuest", "quest": { "title": "...", "description": "...", "giver": "...", "reward": "...", "location": "..." } },
-    { "op": "questStatus", "quest": "<Titel>", "status": "abgeschlossen" },
-    { "op": "addJournal", "title": "...", "text": "..." },
-    { "op": "addNpc", "npc": { "name": "...", "description": "...", "relation": "neutral", "secrets": "..." } },
-    { "op": "updateNpc", "npc": "<Name>", "relation": "freundlich", "addKnownInfo": "..." },
-    { "op": "setChapter", "chapter": "Kapitel 2 – ..." },
-    { "op": "setIngameDate", "date": "5. Tag des Erntemonds" },
-    { "op": "equip", "character": "<Name>", "item": "Kettenhemd", "equipped": true },
-    { "op": "itemCondition", "target": "<Name oder Gruppe>", "item": "Holzschild", "condition": "beschaedigt" },
-    { "op": "addTask", "text": "..." },
-    { "op": "completeTask", "text": "..." },
-    { "op": "startCombat", "name": "Goblin-Hinterhalt", "arena": "wald-1", "enemies": [{ "name": "Goblin", "count": 2 }] },
-    { "op": "endCombat" }
-  ]
-}`;
+export { CHANGE_FORMAT_HELP } from './changeFormat';

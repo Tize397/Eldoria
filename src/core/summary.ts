@@ -1,12 +1,13 @@
 // Erzeugt die Textzusammenfassung „Spielstand für Dungeon Master kopieren“.
 import type { Campaign, Character, Item } from './types';
 import { ABILITIES, type Ability } from './types';
-import { ABILITY_LABELS, abilityMod, fmtMod, initiative, passivePerception, proficiencyBonus, attackBonus, spellSaveDc, spellAttackBonus, spellMod, savingThrowBonus, skillBonus, SKILLS, MARKER_LABELS, NPC_RELATION_LABELS, NPC_STATUS_LABELS, CATEGORY_LABELS } from './rules';
+import { DEATH_LABELS, deathState, gridDistanceMeters, ABILITY_LABELS, abilityMod, fmtMod, initiative, passivePerception, proficiencyBonus, attackBonus, spellSaveDc, spellAttackBonus, spellMod, savingThrowBonus, skillBonus, SKILLS, MARKER_LABELS, NPC_RELATION_LABELS, NPC_STATUS_LABELS, CATEGORY_LABELS } from './rules';
 import { spellInfo } from './spells';
 import { allEnemyTemplates, ENCOUNTERS } from './encounters';
-import { ARENAS } from './arenas';
+import { ARENAS, ARENA_BY_ID, type Terrain } from './arenas';
+import { cellName, colName } from './grid';
 import { catalogForDm } from './catalog';
-import { CHANGE_FORMAT_HELP } from './changes';
+import { CHANGE_FORMAT_HELP } from './changeFormat';
 import { effectiveStats, formatAcParts, fmtDamage, gearOf, SLOT_LABELS } from './equipment';
 
 export interface SummaryOptions {
@@ -49,6 +50,7 @@ function charBlock(c: Character): string {
   }
   if (c.classFeatures.length || c.traits.length) lines.push(`Fähigkeiten: ${[...c.classFeatures, ...c.traits].map((f) => f.name).join(', ')}`);
   lines.push(`Zustände: ${c.conditions.length ? c.conditions.join(', ') : 'keine'}`);
+  if (c.hp === 0) lines.push(`Bei 0 TP: ${DEATH_LABELS[deathState(c)]} – Rettungswürfe gegen den Tod: ${c.deathSaves.successes}/3 Erfolge, ${c.deathSaves.failures}/3 Fehlschläge`);
   lines.push(`Gold: ${c.gold}`);
   lines.push(`Inventar: ${c.inventory.length ? c.inventory.map(itemLine).join(', ') : 'leer'}`);
   return lines.join('\n');
@@ -136,13 +138,9 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
       });
     }
   }
-  if (c.combat?.started) {
+  if (c.combat) {
     out.push('');
-    out.push(`## Laufender Kampf: ${c.combat.name}, Runde ${c.combat.round}`);
-    c.combat.units.forEach((u) => {
-      const ch = u.characterId ? c.characters.find((x) => x.id === u.characterId) : undefined;
-      out.push(`- ${u.name} (${u.side === 'enemy' ? 'Gegner' : u.side === 'ally' ? 'Verbündeter' : 'Spieler'}): TP ${ch ? ch.hp : u.hp}/${ch ? ch.maxHp : u.maxHp}, RK ${u.ac}, Initiative ${u.initiative ?? '–'}`);
-    });
+    out.push(combatForDm(c));
   }
 
   out.push('');
@@ -164,12 +162,65 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
   out.push('');
   out.push(`## So arbeitest du mit der Eldoria-App`);
   out.push(`- Die Spieler würfeln selbst in der App. Die App kennt alle Boni (Angriffe, Zauber, Fertigkeiten) – nenne nur, WAS gewürfelt werden soll und den Schwierigkeitsgrad (SG).`);
-  out.push(`- Für einen Kampf: Gib im JSON „startCombat“ mit Arena-ID und Gegnern aus der Gegnerliste an. Die App stellt alles auf, die Spieler würfeln Initiative und die Gegner greifen über Knöpfe an.`);
+  out.push(`- Für einen Kampf: Gib im JSON „startCombat“ mit Arena-ID und Gegnern aus der Gegnerliste an, optional mit „positions“ (Einheit → Feld). Ein noch offener Kampf wird dabei ersetzt. Die App stellt alles auf, die Spieler würfeln Initiative.`);
+  out.push(`- Positionen: Felder heißen wie beim Schach – Spalte als Buchstabe (A = links), Zeile als Zahl (1 = oben), z. B. „C5“. 1 Feld = 1,5 m, auch diagonal. Nahkampf nur auf Nachbarfelder; Fernkampf jenseits der normalen Reichweite oder mit Feind direkt daneben mit Nachteil. Blockierende Felder (Bäume, Felsen, Wasser, Wände …) kann man nicht betreten.`);
+  out.push(`- Sag Bewegungen immer mit Feld an („Goblin 2 läuft nach K7“). Im Protokoll: „moveUnit“; Schaden an Gegnern: „unitHp“.`);
+  out.push(`- Helden bei 0 TP würfeln in ihrem Zug Rettungswürfe gegen den Tod (ab 10 Erfolg, 1 = zwei Fehlschläge, 20 = steht mit 1 TP auf). Schaden bei 0 TP = Fehlschlag, kritisch = zwei. Heilung weckt sofort.`);
   out.push(`- Gegenstände immer mit Namen aus dem Katalog vergeben.`);
   out.push(`- Wenn wir „Änderungen bitte“ sagen, fasse alle Änderungen seit der letzten Zusammenfassung als JSON in genau diesem Format zusammen (nur benötigte Einträge; Namen exakt wie oben; Ziel „Gruppe“ für das Gruppeninventar; delta negativ = Abzug):`);
   out.push('```json');
   out.push(CHANGE_FORMAT_HELP);
   out.push('```');
   out.push(`Gültige Kategorien für Gegenstände: ${Object.keys(CATEGORY_LABELS).join(', ')}. Ortstypen: kingdom, city, village, forest, mountain, river, lake, ruin, dungeon, special.`);
+  return out.join('\n');
+}
+
+const TERRAIN_CHAR: Record<Terrain, string> = { baum: 'B', busch: ',', fels: 'F', wasser: '~', wand: '#', tisch: 'T', fass: 'o', kiste: 'K', saeule: 'S', grab: '+', feuer: '*', zelt: 'Z', stand: 'M', brunnen: 'O', altar: 'A', gitter: '|', statue: 'X', erz: '%', boot: 'U' };
+const TERRAIN_NAME: Record<string, string> = { B: 'Baum', ',': 'Gebüsch (begehbar)', F: 'Felsen', '~': 'Wasser', '#': 'Wand/Hindernis', T: 'Tisch', o: 'Fass', K: 'Kiste', S: 'Säule', '+': 'Grabstein', '*': 'Feuer', Z: 'Zelt', M: 'Marktstand', O: 'Brunnen', A: 'Altar', '|': 'Gitter', X: 'Statue', '%': 'Erzhaufen', U: 'Boot' };
+
+/** Offener Kampf mit Positionen und einer Textkarte der Arena. */
+export function combatForDm(c: Campaign): string {
+  const cb = c.combat!;
+  const out: string[] = [];
+  const arena = cb.arenaId ? ARENA_BY_ID[cb.arenaId] : undefined;
+  const ord = [...cb.units].filter((u) => u.initiative !== null).sort((a, b) => (b.initiative! - a.initiative!) || (a.side === 'player' ? -1 : 1) || a.name.localeCompare(b.name));
+  const active = cb.started ? ord[cb.turnIndex] : undefined;
+  out.push(`## ${cb.started ? 'Laufender' : 'Vorbereiteter'} Kampf: ${cb.name}${arena ? ` (Arena ${arena.id})` : ''}${cb.started ? `, Runde ${cb.round}, am Zug: ${active?.name ?? '–'}` : ', noch nicht begonnen'}`);
+  out.push(`Raster ${cb.cols}×${cb.rows} Felder: Spalten A–${colName(cb.cols - 1)} (links → rechts), Zeilen 1–${cb.rows} (oben → unten), 1 Feld = 1,5 m.`);
+  out.push(`Wenn dieser Kampf nicht mehr läuft: im Protokoll „endCombat“ ausgeben.`);
+  const nums = new Map(cb.units.map((u, i) => [u.id, i + 1]));
+  cb.units.forEach((u) => {
+    const ch = u.characterId ? c.characters.find((x) => x.id === u.characterId) : undefined;
+    const hp = ch ? ch.hp : u.hp, max = ch ? ch.maxHp : u.maxHp;
+    const ac = ch ? effectiveStats(ch).ac : u.ac;
+    const cond = ch ? ch.conditions : u.conditions;
+    const extra = ch && ch.hp === 0 ? ` – ${DEATH_LABELS[deathState(ch)]} (Erfolge ${ch.deathSaves.successes}/3, Fehlschläge ${ch.deathSaves.failures}/3)` : !ch && hp === 0 ? ' – besiegt' : '';
+    out.push(`- [${nums.get(u.id)}] ${u.name} (${u.side === 'enemy' ? 'Gegner' : u.side === 'ally' ? 'Verbündeter' : 'Held'}) auf ${cellName(u.x, u.y)}: TP ${hp}/${max}, RK ${ac}, Bewegung ${ch ? effectiveStats(ch).speed : u.speed} m, Initiative ${u.initiative ?? '–'}${cond.length ? `, Zustände: ${cond.join(', ')}` : ''}${extra}`);
+  });
+  // Abstände zwischen Helden und Gegnern
+  const heroes = cb.units.filter((u) => u.side !== 'enemy' && u.x !== null);
+  const foes = cb.units.filter((u) => u.side === 'enemy' && u.x !== null && u.hp > 0);
+  if (heroes.length && foes.length) out.push(`Abstände: ${heroes.map((h) => `${h.name} → ${foes.map((f) => `${f.name} ${gridDistanceMeters(h.x!, h.y!, f.x!, f.y!).toLocaleString('de-DE')} m`).join(', ')}`).join(' | ')}`);
+  // Textkarte
+  const lines: string[] = [];
+  lines.push('    ' + Array.from({ length: cb.cols }, (_, x) => colName(x).padEnd(3)).join(''));
+  const used = new Set<string>();
+  for (let y = 0; y < cb.rows; y++) {
+    let row = String(y + 1).padStart(2) + '  ';
+    for (let x = 0; x < cb.cols; x++) {
+      const u = cb.units.find((v) => v.x === x && v.y === y);
+      if (u) { row += String(nums.get(u.id)).padEnd(3); continue; }
+      const o = cb.obstacles.find((p) => p.x === x && p.y === y);
+      const ch = o ? (o.t ? TERRAIN_CHAR[o.t as Terrain] ?? '#' : '#') : '.';
+      if (o) used.add(ch);
+      row += ch.padEnd(3);
+    }
+    lines.push(row.trimEnd());
+  }
+  out.push('Karte (Zahl = Einheit wie oben, . = frei):');
+  out.push('```');
+  out.push(...lines);
+  out.push('```');
+  if (used.size) out.push(`Legende: ${[...used].map((k) => `${k} = ${TERRAIN_NAME[k] ?? 'Hindernis'}${k === ',' ? '' : ' (blockiert)'}`).join(', ')}`);
   return out.join('\n');
 }

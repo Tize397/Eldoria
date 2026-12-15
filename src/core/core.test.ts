@@ -426,3 +426,87 @@ describe('Gegenstandskatalog', () => {
     expect(txt).toContain('eldoria-changes');
   });
 });
+
+// ---------- Rettungswürfe gegen den Tod, Feldnamen, Positionen ----------
+import { applyHpChange, applyDeathSave, deathState } from './rules';
+import { cellName, parseCell, parseReach, checkRange } from './grid';
+import { combatForDm } from './summary';
+
+describe('Rettungswürfe gegen den Tod', () => {
+  const hero = () => ({ hp: 5, tempHp: 0, maxHp: 12, deathSaves: { successes: 0, failures: 0 } });
+  it('fällt auf 0, Schaden bei 0 = Fehlschlag, kritisch = zwei, massiver Schaden = tot', () => {
+    const h = hero();
+    expect(applyHpChange(h, -7)).toContain('bewusstlos');
+    expect(deathState(h)).toBe('sterbend');
+    applyHpChange(h, -1);
+    expect(h.deathSaves.failures).toBe(1);
+    applyHpChange(h, -1, { crit: true });
+    expect(h.deathSaves.failures).toBe(3);
+    expect(deathState(h)).toBe('tot');
+    const m = hero();
+    applyHpChange(m, -20); // 5 bis 0, Rest 15 ≥ 12
+    expect(deathState(m)).toBe('tot');
+  });
+  it('Würfe: ≥10 Erfolg, 1 = zwei Fehlschläge, 20 = 1 TP; Heilung setzt zurück', () => {
+    const h = { ...hero(), hp: 0 };
+    applyDeathSave(h, 12); applyDeathSave(h, 3); applyDeathSave(h, 1);
+    expect(h.deathSaves).toEqual({ successes: 1, failures: 3 });
+    const s = { ...hero(), hp: 0 };
+    applyDeathSave(s, 10); applyDeathSave(s, 15); applyDeathSave(s, 19);
+    expect(deathState(s)).toBe('stabil');
+    const n = { ...hero(), hp: 0, deathSaves: { successes: 1, failures: 2 } };
+    applyDeathSave(n, 20);
+    expect(n.hp).toBe(1);
+    const k = { ...hero(), hp: 0, deathSaves: { successes: 0, failures: 2 } };
+    applyHpChange(k, 3);
+    expect(k.hp).toBe(3);
+    expect(k.deathSaves).toEqual({ successes: 0, failures: 0 });
+  });
+});
+
+describe('Feldnamen und Reichweite', () => {
+  it('benennt Felder wie beim Schach', () => {
+    expect(cellName(0, 0)).toBe('A1');
+    expect(cellName(15, 11)).toBe('P12');
+    expect(parseCell('c5')).toEqual({ x: 2, y: 4 });
+    expect(parseCell('Z')).toBeNull();
+  });
+  it('Nahkampf nur daneben, Fernkampf mit Nachteil jenseits der Normalreichweite', () => {
+    const sword = parseReach(undefined, { name: 'Langschwert' });
+    expect(checkRange(sword, 1.5, false).ok).toBe(true);
+    expect(checkRange(sword, 3, false).ok).toBe(false);
+    const bow = parseReach('24/96 m', { ranged: true });
+    expect(checkRange(bow, 12, false).mode).toBe('normal');
+    expect(checkRange(bow, 30, false).mode).toBe('nachteil');
+    expect(checkRange(bow, 12, true).mode).toBe('nachteil');
+    expect(checkRange(bow, 100, false).ok).toBe(false);
+    const dagger = parseReach('Wurf 6/18 m');
+    expect(checkRange(dagger, 1.5, true).mode).toBe('normal');
+    expect(checkRange(dagger, 9, false).mode).toBe('nachteil');
+  });
+});
+
+describe('Positionen im Änderungsprotokoll', () => {
+  it('startCombat mit Feldern ersetzt offenen Kampf; moveUnit prüft Felder', () => {
+    const c = campaignWithHeroes();
+    c.combat = createCombat(c, { arena: 'wald-2', enemies: [{ name: 'Wolf', count: 1 }] });
+    const ev = evaluateChanges(c, parseChangeFile(JSON.stringify({ changes: [
+      { op: 'startCombat', arena: 'wald-1', enemies: [{ name: 'Goblin', count: 2 }], positions: { Kael: 'E5', 'Goblin 1': 'F5' } },
+      { op: 'moveUnit', unit: 'Goblin 2', to: 'J8' },
+      { op: 'moveUnit', unit: 'Goblin 2', to: 'C1' }, // Baum
+      { op: 'moveUnit', unit: 'Goblin 2', to: 'Z99' },
+      { op: 'unitHp', unit: 'Goblin 1', delta: -3 },
+    ] })));
+    expect(ev.map((e) => e.ok)).toEqual([true, true, false, false, true]);
+    expect(ev[0].summary).toContain('Ersetzt den offenen Kampf');
+    const res = applyChanges(c, ev.filter((e) => e.ok).map((e) => e.change!)).campaign;
+    const u = (n: string) => res.combat!.units.find((x) => x.name === n)!;
+    expect(cellName(u('Kael').x, u('Kael').y)).toBe('E5');
+    expect(cellName(u('Goblin 1').x, u('Goblin 1').y)).toBe('F5');
+    expect(cellName(u('Goblin 2').x, u('Goblin 2').y)).toBe('J8');
+    expect(u('Goblin 1').hp).toBe(4);
+    const txt = combatForDm(res);
+    expect(txt).toContain('Kael (Held) auf E5');
+    expect(txt).toContain('Karte');
+  });
+});
