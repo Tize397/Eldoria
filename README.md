@@ -1,0 +1,137 @@
+# ELDORIA – die digitale Pen-&-Paper-Plattform
+
+Eldoria ist das digitale Spielbrett für eure Fantasy-Kampagne. Die App übernimmt die komplette Spielmechanik: Charakterbögen, Inventar, Würfel, Karten, Kämpfe, Quests, Tagebuch und NPCs. Claude leitet die Geschichte als Dungeon Master in der Claude-App. Eldoria ist dabei die verbindliche Quelle für alle Spielwerte.
+
+- Funktioniert vollständig **ohne KI-Dienst** und ohne Internet, sobald die App einmal geladen ist.
+- Alle Daten liegen **lokal im Browser** (IndexedDB) und werden bei jeder Änderung sofort gespeichert.
+- Die App ist auf **Deutsch** und läuft auf Smartphones, Tablets und PCs. Sie lässt sich als App installieren (PWA).
+
+---
+
+## Schnellstart (lokal auf dem Laptop/PC)
+
+Voraussetzung: [Node.js](https://nodejs.org) ab Version 20.19 (empfohlen: 22 LTS).
+
+```bash
+npm install
+npm run build
+npm run preview        # → http://localhost:4173
+```
+
+Für die Entwicklung mit automatischem Neuladen: `npm run dev`.
+
+`localhost` gilt als sichere Adresse. Deshalb funktionieren dort auch App-Installation, Offline-Modus und Zwischenablage ohne HTTPS.
+
+---
+
+## Erste Sitzung – so geht's
+
+1. **Helden erstellen** (Helden → „Neuer Held“). Der Assistent schlägt passende Werte für die gewählte Klasse vor.
+2. Oben auf **Spielleiteransicht** schalten → **Spielstand & Claude** → „Spielleiter-Briefing einschließen“ anhaken → **Kopieren**.
+3. In der Claude-App eine neue Unterhaltung starten und den **Start-Prompt** (siehe unten) plus den kopierten Text einfügen. Danach auf Voice-Modus wechseln und spielen.
+4. Während des Spiels tragt ihr Würfe, Schaden, Gold usw. direkt in Eldoria ein.
+5. Am Ende einer Szene sagt ihr Claude: *„Bitte die Änderungen im Eldoria-Format.“* Den JSON-Block fügt ihr unter **Spielstand & Claude → Änderungen vom Dungeon Master übernehmen** ein. Eldoria zeigt jede Änderung vorher an und lehnt unplausible ab.
+6. Zu Beginn jeder weiteren Sitzung: „Spielstand für Dungeon Master kopieren“ (ohne Briefing) und in Claude einfügen.
+
+### Start-Prompt für Claude
+
+```
+Du bist der Dungeon Master unserer Fantasy-Kampagne „Eldoria“. Wir sind zwei Spieler ohne D&D-Erfahrung,
+erkläre Regeln kurz, wenn sie zum ersten Mal vorkommen. Wir spielen nach vereinfachten D&D-5e-Regeln.
+Wir würfeln selbst in unserer Eldoria-App und sagen dir die Ergebnisse. Nenne bei Proben den
+Schwierigkeitsgrad (SG). Die Eldoria-App ist die verbindliche Quelle für alle Spielwerte (TP, Gold,
+Inventar, Orte) – erfinde keine Werte, frag im Zweifel nach. Wenn wir „Änderungen bitte“ sagen,
+fasse alle Änderungen seit der letzten Zusammenfassung als JSON im Eldoria-Format zusammen
+(das Format steht am Ende des folgenden Spielstands). Hier ist der aktuelle Spielstand:
+[hier den kopierten Text einfügen]
+```
+
+---
+
+## Funktionen im Überblick
+
+| Bereich | Was ihr damit macht |
+|---|---|
+| **Übersicht** | Kampagne, Ort, Kapitel, Hauptquest, beide Helden mit TP-Balken und Warnung bei kritischen TP, Gold, Vorräte, letzte Ereignisse, offene Aufgaben |
+| **Helden** | Vollständiger Charakterbogen mit automatisch berechneten Modifikatoren, Übungsbonus, Fertigkeiten, Rettungswürfen, Angriffsboni, Zaubern, Zauberplätzen und Zuständen. Antippen eines Wertes = Würfeln mit Bonus |
+| **Aussehen & Ausrüstung** | Ganzkörperfigur aus SVG-Ebenen (Basisfigur, Rüstung, Kopf, Waffen/Schilde, Umhänge/Taschen/Accessoires, magische Effekte). Die Figur zeigt genau das, was im Inventar angelegt ist. Abgelegte, übergebene, verkaufte oder zerstörte Gegenstände verschwinden. Beschädigte Teile zeigen Risse und Rost |
+| **Inventar** | Eigenes Inventar je Held plus Gruppeninventar mit Kategorien, Seltenheit, Wert und Gewicht. Gegenstände übergebt ihr per „Übergeben“-Knopf oder (am Desktop) per Drag & Drop. Gold lässt sich verwalten und übertragen |
+| **Würfel** | W4 bis W100, mehrere Würfel, Modifikator, Vorteil/Nachteil, optionaler SG. Kryptografisch sicherer Zufall. Die Historie lässt sich nicht verändern |
+| **Karten** | Gezeichnete Weltkarte mit 28 Orten, Entdeckungssystem und Gruppenposition. Eigene Orts- und Dungeonkarten mit Räumen, Türen, Fallen, Geheimgängen und Nebel des Krieges |
+| **Kampf** | Raster (1 Feld = 1,5 m), Gegnervorlagen, Initiative, aktive Einheit, Reichweitenanzeige, Runden, Hindernisse. Die TP der Helden werden direkt mit dem Charakterbogen abgeglichen |
+| **Quests & Tagebuch** | Quests mit Status, Questgeber, Ort, Belohnung und Hinweisen. Ein chronologisches Abenteuertagebuch |
+| **Personen** | NPC-Datenbank. Geheimnisse und unbekannte NPCs sind nur in der Spielleiteransicht sichtbar |
+| **Spielleiter** | Kampagnen-Briefing, Gegnervorlagen, Freischalten von Orten, NPCs und Quests mit einem Tipp |
+| **Spielstand & Claude** | Zusammenfassung für Claude, Import von Änderungen, Speicherpunkte, JSON-Export/-Import |
+
+**Spieler-/Spielleiteransicht:** Der Umschalter oben (Smartphone) bzw. unten links (Desktop) blendet geheime Informationen ein oder aus. Er ist bewusst kein Passwortschutz, sondern schützt nur vor versehentlichem Spoilern.
+
+---
+
+## Ausrüstung und Werte
+
+Das Inventar ist die einzige Quelle für Ausrüstung. Ein Gegenstand wird über den Schild-Knopf im Inventar angelegt. Die App erkennt die Art am Namen (z. B. „Kettenpanzer“, „Langschwert +1“, „Ring des Schutzes“). Im Bearbeiten-Dialog lässt sie sich auch von Hand wählen.
+
+- **RK** wird nach den 5e-Regeln berechnet: Rüstung + GES (bei mittelschwerer Rüstung max. 2, bei schwerer keine), dazu Schild +2, magische Boni, Ring/Umhang des Schutzes, Kampfstil Verteidigung, Ungerüstete Verteidigung (Barbar/Mönch). Die Zusammensetzung wird angezeigt. Eine manuelle RK bleibt per Umschalter möglich.
+- **Angriffe** entstehen aus den angelegten Waffen: Angriffsbonus (STÄ oder GES bei Finesse/Fernkampf + Übung + Magie) und Schaden.
+- **Schwere Rüstung** ohne genug Stärke: −3 m Bewegung. Nachteil auf Heimlichkeit wird angezeigt.
+- **Zustand (Hausregel):** *beschädigt* = −1 auf RK bzw. Angriff/Schaden und sichtbare Schäden an der Figur. *Zerstört* = keine Wirkung, wird nicht dargestellt und kann nicht angelegt werden.
+- Claude kann über das Änderungsprotokoll Gegenstände anlegen (`equip`) und beschädigen (`itemCondition`).
+
+## Speicherung, Backup und Wiederherstellung
+
+**Wo liegen die Daten?** Im Browser des Geräts, auf dem ihr spielt (IndexedDB). Wenn ihr die App über den Proxmox-Server aufruft, liefert der Server nur die Programmdateien aus. **Die Spielstände bleiben trotzdem im Browser eures Laptops.**
+
+Automatisch passiert Folgendes:
+- Jede Änderung wird nach ca. 0,3 s gespeichert, beim Schließen sofort.
+- Zu Beginn jeder Sitzung, alle 10 Minuten bei Änderungen und vor jedem Import oder jeder Wiederherstellung wird eine Sicherung angelegt. Die letzten 20 Sicherungen werden aufbewahrt.
+- Jeder Spielstand trägt eine Revisionsnummer und eine Schemaversion.
+
+**Backup (empfohlen nach jeder Sitzung):** Spielstand & Claude → **Spielstand exportieren**. Die JSON-Datei enthält alles: Charaktere, Inventar, alle Karten mit Markierungen, Quests, NPCs, Tagebuch und Würfelhistorie. Am besten in einem Cloud-Ordner oder auf dem Proxmox-Server ablegen.
+
+**Wiederherstellen:**
+- Älteren Stand im selben Browser: Spielstand & Claude → Speicherpunkte → ↺ (bei Bedarf „Automatische Sicherungen anzeigen“).
+- Aus Datei oder auf einem neuen Gerät: **Spielstand importieren**. Vorher wird automatisch gesichert.
+
+> ⚠ Wenn ihr im Browser „Websitedaten löschen“ wählt, sind auch die Spielstände weg. Deshalb regelmäßig exportieren. Den privaten Modus/Inkognito-Fenster nicht verwenden.
+
+---
+
+## Kostenlos veröffentlichen (GitHub Pages)
+
+Schritt-für-Schritt-Anleitung: [docs/GITHUB-PAGES.md](docs/GITHUB-PAGES.md). GitHub baut die App bei jedem Hochladen automatisch und liefert sie per HTTPS aus – installierbar als App auf Laptop und Handy.
+
+## Hosting auf Proxmox (Alternative)
+
+Ausführlich in [docs/HOSTING.md](docs/HOSTING.md). Kurzfassung:
+
+**Variante A – LXC-Container ohne Docker (empfohlen):**
+```bash
+# im Debian-12-LXC als root, Projektordner z. B. nach /root/eldoria kopiert
+bash scripts/install-lxc.sh
+```
+
+**Variante B – Docker:**
+```bash
+docker compose up -d --build      # → http://<server>:8080
+```
+
+**Aktualisieren:** `bash scripts/update.sh` (LXC) bzw. `docker compose up -d --build`. Die Spielstände bleiben erhalten, weil sie im Browser liegen.
+
+**HTTPS:** Für App-Installation, Offline-Modus und das Kopieren per Knopf verlangen Browser HTTPS. Ausnahme ist `localhost`. Über `http://192.168.x.x` funktioniert alles andere trotzdem, und Kopieren läuft dann über einen Ersatzweg. Eine HTTPS-Einrichtung mit Caddy ist in `deploy/Caddyfile` und `docs/HOSTING.md` beschrieben.
+
+---
+
+## Tests
+
+```bash
+npm test               # 21 Unit-Tests: Regeln, Würfel, Änderungsprotokoll, Export/Import, Zusammenfassung
+npm run preview &      # Server starten, dann:
+npm run test:e2e       # Browser-Test aller 14 Pflichtszenarien (benötigt: pip install playwright)
+```
+
+---
+
+## Technik
+
+React 18 + TypeScript + Vite + Tailwind CSS, Zustand + Immer, Dexie (IndexedDB), Zod, vite-plugin-pwa. Die Architektur ist in [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) beschrieben.

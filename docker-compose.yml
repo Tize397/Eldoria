@@ -1,0 +1,8 @@
+services:
+  eldoria:
+    build: .
+    image: eldoria:latest
+    container_name: eldoria
+    restart: unless-stopped
+    ports:
+      - "8080:80"

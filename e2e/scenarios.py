@@ -1,0 +1,394 @@
+"""
+End-to-End-Test der 14 Pflichtszenarien (plus Geheimnisschutz und DM-Änderungsprotokoll).
+Aufruf:  python3 e2e/scenarios.py [URL]   (Standard: http://localhost:4173/)
+Benötigt: pip install playwright && playwright install chromium
+"""
+import json, os, sys, tempfile, re
+from playwright.sync_api import sync_playwright, expect
+
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:4173/"
+SHOTS = os.environ.get("SHOTS", "/tmp/eldoria-shots")
+os.makedirs(SHOTS, exist_ok=True)
+results = []
+
+def ok(name):
+    results.append(("OK", name)); print("✔", name)
+
+def run():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("CHROME", None) or None, args=["--no-sandbox"])
+        userdir = tempfile.mkdtemp()
+        ctx = browser.new_context(viewport={"width": 1366, "height": 900}, accept_downloads=True, permissions=["clipboard-read", "clipboard-write"])
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.goto(URL)
+        expect(page.get_by_test_id("campaign-name")).to_have_text("Die Chroniken von Eldoria")
+        page.screenshot(path=f"{SHOTS}/01-dashboard-leer.png")
+
+        # 1. Zwei Charaktere erstellen
+        def create_hero(name, player, cls, skills):
+            page.goto(URL + "#/helden")
+            page.get_by_test_id("new-character").click()
+            page.get_by_test_id("wizard-name").fill(name)
+            page.get_by_test_id("wizard-player").fill(player)
+            page.get_by_test_id("wizard-next").click()
+            page.get_by_test_id(f"class-{cls}").click()
+            page.get_by_test_id("wizard-next").click()
+            page.get_by_test_id("wizard-next").click()
+            for s in skills:
+                page.get_by_test_id(f"skill-{s}").click()
+            page.get_by_test_id("wizard-next").click()  # → Aussehen
+            page.get_by_test_id("wizard-next").click()  # → Geschichte
+            page.get_by_test_id("wizard-finish").click()
+        create_hero("Kael", "Tim", "Kämpfer", ["athletik", "wahrnehmung"])
+        create_hero("Lyra", "Lena", "Magier", ["arkane_kunde", "geschichte"])
+        expect(page.get_by_test_id("character-card")).to_have_count(2)
+        ok("1. Zwei Charaktere erstellt")
+
+        # 2. Charakterwerte verändern
+        page.get_by_test_id("character-card").first.locator("a").first.click()
+        before = page.get_by_test_id("mod-str").inner_text()
+        for _ in range(2):
+            page.get_by_label("Stärke Wert erhöhen").click()
+        after = page.get_by_test_id("mod-str").inner_text()
+        assert int(after) == int(before) + 1, (before, after)
+        page.get_by_role("tab", name="Fertigkeiten").click()
+        page.screenshot(path=f"{SHOTS}/02-charakterbogen.png")
+        page.get_by_role("tab", name="Werte").click()
+        ok(f"2. Charakterwert geändert (STÄ-Mod {before} → {after})")
+
+        # 3. Lebenspunkte reduzieren und erhöhen
+        page.goto(URL + "#/")
+        hp = page.get_by_test_id("hp-Kael")
+        maxhp = int(hp.inner_text().split("/")[1])
+        for _ in range(3):
+            page.get_by_label("Kael: 1 Lebenspunkt abziehen").click()
+        expect(hp).to_contain_text(f"{maxhp - 3}")
+        page.get_by_label("Kael: Betrag für Schaden oder Heilung").fill("2")
+        page.get_by_role("button", name="Heilen").first.click()
+        expect(hp).to_contain_text(f"{maxhp - 1}")
+        # kritisch
+        page.get_by_label("Kael: Betrag für Schaden oder Heilung").fill(str(maxhp - 2))
+        page.get_by_role("button", name="Schaden").first.click()
+        expect(page.get_by_text("Kritische Lebenspunkte!")).to_be_visible()
+        page.screenshot(path=f"{SHOTS}/03-dashboard-kritisch.png", full_page=True)
+        page.get_by_label("Kael: Betrag für Schaden oder Heilung").fill("50")
+        page.get_by_role("button", name="Heilen").first.click()
+        expect(hp).to_contain_text(f"{maxhp} / {maxhp}")
+        ok("3. Lebenspunkte reduziert, kritische Warnung, geheilt (nie über Maximum)")
+
+        # 4. Inventargegenstände hinzufügen (+ verschieben)
+        page.goto(URL + "#/inventar")
+        inv = page.get_by_test_id("inventory-party")
+        n0 = inv.get_by_test_id("item-row").count()
+        page.get_by_test_id("add-item-party").click()
+        page.get_by_test_id("item-name").fill("Kletterhaken")
+        page.get_by_test_id("item-category").select_option("sonstiges")
+        page.get_by_test_id("item-save").click()
+        expect(inv.get_by_test_id("item-row")).to_have_count(n0 + 1)
+        row = inv.get_by_test_id("item-row").filter(has_text="Kletterhaken")
+        row.get_by_test_id("item-move").click()
+        page.get_by_role("button", name="Kael").click()
+        page.get_by_test_id("move-confirm").click()
+        expect(inv.get_by_test_id("item-row")).to_have_count(n0)
+        page.get_by_role("tab", name=re.compile("Kael")).click()
+        expect(page.get_by_test_id("item-row").filter(has_text="Kletterhaken")).to_have_count(1)
+        ok("4. Gegenstand hinzugefügt und an Kael übergeben")
+
+        # 5. Gold verwalten
+        page.get_by_role("tab", name=re.compile("Gruppe")).click()
+        expect(page.get_by_test_id("gold-party")).to_have_text("20")
+        page.get_by_test_id("gold-amount-party").fill("15")
+        page.get_by_test_id("gold-add-party").click()
+        expect(page.get_by_test_id("gold-party")).to_have_text("35")
+        page.get_by_test_id("gold-amount-party").fill("100")
+        page.get_by_test_id("gold-sub-party").click()
+        expect(page.get_by_test_id("gold-party")).to_have_text("35")  # nicht genug Gold → abgelehnt
+        page.get_by_test_id("gold-amount-party").fill("5")
+        page.get_by_test_id("gold-sub-party").click()
+        expect(page.get_by_test_id("gold-party")).to_have_text("30")
+        page.screenshot(path=f"{SHOTS}/04-inventar.png")
+        ok("5. Gold: +15, Überziehung abgelehnt, −5")
+
+        # 6. Würfelwurf
+        page.goto(URL + "#/wuerfel")
+        page.get_by_test_id("die-20").click()
+        page.get_by_test_id("die-6").click()
+        page.get_by_test_id("die-6").click()
+        page.get_by_test_id("dice-dc").fill("15")
+        page.get_by_test_id("roll-button").click()
+        expect(page.get_by_test_id("roll-overlay")).to_be_visible()
+        page.wait_for_timeout(700)
+        total = int(page.get_by_test_id("roll-total").inner_text())
+        assert 3 <= total <= 32
+        expect(page.get_by_test_id("dice-log").locator("li")).to_have_count(1)
+        page.screenshot(path=f"{SHOTS}/05-wuerfel.png")
+        ok(f"6. Würfelwurf 1W20+2W6 = {total}, protokolliert")
+
+        # 7. + 8. Kampf starten, Gegner platzieren und bewegen
+        page.goto(URL + "#/kampf")
+        page.get_by_test_id("combat-new").click()
+        page.get_by_label("Anzahl Goblin erhöhen").click()
+        page.get_by_label("Anzahl Goblin erhöhen").click()
+        page.get_by_test_id("combat-create").click()
+        expect(page.get_by_test_id("unplaced-unit")).to_have_count(4)
+        # einen Goblin manuell platzieren
+        page.get_by_test_id("unplaced-unit").filter(has_text="Goblin 1").click()
+        board = page.locator("[role=application]").first
+        bb = board.bounding_box()
+        page.mouse.click(bb["x"] + bb["width"] * 0.6, bb["y"] + bb["height"] * 0.5)
+        tok = page.locator('[data-testid=unit-token][data-name="Goblin 1"]')
+        expect(tok).to_have_count(1)
+        x0 = int(tok.get_attribute("data-x"))
+        page.get_by_role("button", name="Automatisch aufstellen").click()
+        expect(page.get_by_test_id("unit-token")).to_have_count(4)
+        page.get_by_test_id("roll-initiative").click()
+        page.get_by_test_id("combat-start").click()
+        expect(page.get_by_test_id("combat-round")).to_have_text("1")
+        first = page.get_by_test_id("active-unit").inner_text()
+        # Goblin bewegen: antippen, dann zwei Felder weiter rechts
+        tb = tok.bounding_box()
+        cell = tb["width"] / 0.76 * 0.86  # Tokenradius 0.38*CELL (+Rand) → Zellgröße schätzen
+        page.mouse.click(tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2)
+        free = page.get_by_label("Freie Bewegung")
+        free.check()
+        page.mouse.click(tb["x"] + tb["width"] / 2 - cell * 2, tb["y"] + tb["height"] / 2)
+        expect(tok).not_to_have_attribute("data-x", str(x0))
+        x1 = int(tok.get_attribute("data-x"))
+        # Schaden am Gegner
+        grow = page.locator('[data-testid=unit-row][data-name="Goblin 1"]')
+        grow.get_by_test_id("unit-amount").fill("3")
+        grow.get_by_test_id("unit-damage").click()
+        expect(grow.get_by_test_id("unit-hp")).to_contain_text("4/7")
+        page.get_by_test_id("next-turn").click()
+        assert page.get_by_test_id("active-unit").inner_text() != first
+        page.screenshot(path=f"{SHOTS}/06-kampf.png")
+        ok(f"7./8. Kampf gestartet, Goblin platziert und bewegt (Feld {x0} → {x1}), Schaden, Zugwechsel")
+        # Spieler-TP im Kampf wirken auf Charakterbogen
+        krow = page.locator('[data-testid=unit-row][data-name="Kael"]')
+        krow.get_by_test_id("unit-amount").fill("2")
+        krow.get_by_test_id("unit-damage").click()
+        page.goto(URL + "#/")
+        expect(page.get_by_test_id("hp-Kael")).to_contain_text(f"{maxhp - 2} / {maxhp}")
+        ok("   Kampfschaden am Helden ist im Charakterbogen angekommen")
+        page.goto(URL + "#/kampf")
+        page.get_by_role("button", name="Beenden").click()
+        page.get_by_test_id("end-no-journal").click()
+
+        # 9. Quest erstellen und abschließen
+        page.goto(URL + "#/quests")
+        page.get_by_test_id("new-quest").click()
+        page.get_by_test_id("quest-title").fill("Der verlorene Ring")
+        page.get_by_test_id("quest-description").fill("Finde den Ring der Müllerin.")
+        page.get_by_test_id("quest-save").click()
+        card = page.get_by_test_id("quest-card").filter(has_text="Der verlorene Ring")
+        expect(card).to_have_count(1)
+        card.get_by_test_id("quest-complete").click()
+        expect(page.get_by_test_id("quest-card").filter(has_text="Der verlorene Ring")).to_have_count(0)
+        page.get_by_role("tab", name=re.compile("Abgeschlossen")).click()
+        expect(page.get_by_test_id("quest-card").filter(has_text="Der verlorene Ring")).to_have_count(1)
+        ok("9. Quest erstellt und abgeschlossen")
+
+        # Geheimnisschutz in der Spieleransicht
+        page.goto(URL + "#/npcs")
+        assert "Morvan" not in page.content() and "Skrabb" not in page.content()
+        page.goto(URL + "#/karte")
+        page.get_by_test_id("open-world-map").click()
+        page.wait_for_timeout(800)
+        assert page.locator('[data-testid=map-marker][data-name="Goblinhöhlen"]').count() == 0
+        assert "Morvan" not in page.content()
+        page.screenshot(path=f"{SHOTS}/07-weltkarte-spieler.png")
+        ok("   Spieleransicht zeigt keine unentdeckten Orte und keine geheimen NPCs")
+
+        # 10. Neuen Ort auf der Weltkarte
+        page.get_by_test_id("map-mode-addMarker").click()
+        mb = page.locator("[role=application]").first.bounding_box()
+        page.mouse.click(mb["x"] + mb["width"] * 0.7, mb["y"] + mb["height"] * 0.35)
+        page.get_by_test_id("marker-name").fill("Testturm")
+        page.get_by_test_id("marker-type-ruin").click()
+        page.get_by_test_id("marker-save").click()
+        expect(page.locator('[data-testid=map-marker][data-name="Testturm"]')).to_have_count(1)
+        expect(page.get_by_test_id("map-info-name")).to_have_text("Testturm")
+        page.get_by_test_id("party-here").click()
+        page.goto(URL + "#/")
+        expect(page.get_by_test_id("current-location")).to_contain_text("Testturm")
+        ok("10. Ort „Testturm“ angelegt und Gruppe dorthin bewegt")
+
+        # DM-Modus: Freischalten
+        page.get_by_test_id("dm-toggle").first.click()
+        page.goto(URL + "#/karte")
+        page.get_by_test_id("open-world-map").click()
+        page.wait_for_timeout(500)
+        cave = page.locator('[data-testid=map-marker][data-name="Goblinhöhlen"]')
+        expect(cave).to_have_count(1)
+        page.screenshot(path=f"{SHOTS}/08-weltkarte-spielleiter.png")
+        cave.click()
+        page.get_by_test_id("toggle-discovered").click()
+        page.get_by_test_id("dm-toggle").first.click()
+        expect(page.locator('[data-testid=map-marker][data-name="Goblinhöhlen"]')).to_have_count(1)
+        ok("   Spielleiter hat die Goblinhöhlen freigeschaltet → für Spieler sichtbar")
+
+        # 11. NPC erstellen
+        page.goto(URL + "#/npcs")
+        page.get_by_test_id("new-npc").click()
+        page.get_by_test_id("npc-name").fill("Hennig der Bauer")
+        page.get_by_test_id("npc-description").fill("Besorgter Schafzüchter.")
+        page.get_by_test_id("npc-save").click()
+        expect(page.locator('[data-testid=npc-card][data-name="Hennig der Bauer"]')).to_have_count(1)
+        ok("11. NPC erstellt")
+
+        # DM-Änderungsprotokoll
+        page.goto(URL + "#/spielstand")
+        changes = {"format": "eldoria-changes", "version": 1, "note": "Nach dem Kampf", "changes": [
+            {"op": "gold", "target": "Gruppe", "delta": 12},
+            {"op": "xp", "character": "Kael", "delta": 50},
+            {"op": "hp", "character": "Niemand", "delta": -3},
+            {"op": "removeItem", "target": "Gruppe", "item": "Heiltrank", "quantity": 9},
+        ]}
+        page.get_by_test_id("changes-input").fill(json.dumps(changes))
+        page.get_by_test_id("changes-check").click()
+        expect(page.get_by_test_id("change-ok")).to_have_count(2)
+        expect(page.get_by_test_id("change-rejected")).to_have_count(2)
+        page.screenshot(path=f"{SHOTS}/09-aenderungen.png")
+        page.get_by_test_id("changes-apply").click()
+        page.goto(URL + "#/inventar")
+        expect(page.get_by_test_id("gold-party")).to_have_text("42")
+        ok("   Änderungsprotokoll: 2 übernommen, 2 unplausible abgelehnt")
+
+        # Zusammenfassung kopieren
+        page.goto(URL + "#/spielstand")
+        page.get_by_test_id("copy-summary").click()
+        clip = page.evaluate("navigator.clipboard.readText()")
+        assert "Kael" in clip and "Gruppengold: 42" in clip and "Morvan" not in clip, clip[:500]
+        ok("   „Spielstand für Dungeon Master kopieren“ erzeugt Text ohne Geheimnisse")
+
+        # 12. Export
+        with page.expect_download() as dl:
+            page.get_by_test_id("export").click()
+        path = os.path.join(SHOTS, "export.json")
+        dl.value.save_as(path)
+        data = json.load(open(path))
+        assert data["format"] == "eldoria-campaign" and len(data["campaign"]["characters"]) == 2
+        assert any(m["name"] == "Testturm" for m in data["campaign"]["maps"][0]["markers"])
+        ok(f"12. Spielstand exportiert ({os.path.getsize(path)//1024} KB, inkl. Karte/Charaktere/Inventar/Quests/NPCs)")
+
+        # 13. Import: Gold ändern, dann alten Stand importieren
+        page.goto(URL + "#/inventar")
+        page.get_by_test_id("gold-amount-party").fill("1")
+        page.get_by_test_id("gold-add-party").click()
+        expect(page.get_by_test_id("gold-party")).to_have_text("43")
+        page.goto(URL + "#/spielstand")
+        page.get_by_test_id("import-file").set_input_files(path)
+        page.get_by_test_id("import-confirm").click()
+        page.goto(URL + "#/inventar")
+        expect(page.get_by_test_id("gold-party")).to_have_text("42")
+        # beschädigte Datei
+        bad = os.path.join(SHOTS, "kaputt.json"); open(bad, "w").write('{"format":"eldoria-campaign","campaign":{"name":1}}')
+        page.goto(URL + "#/spielstand")
+        page.get_by_test_id("import-file").set_input_files(bad)
+        expect(page.get_by_test_id("import-error")).to_be_visible()
+        ok("13. Import stellt exportierten Stand wieder her; beschädigte Datei wird abgelehnt")
+
+        # Speicherpunkt anlegen
+        page.get_by_test_id("snapshot-name").fill("Vor dem Höhlenbesuch")
+        page.get_by_test_id("snapshot-create").click()
+        expect(page.get_by_test_id("snapshot-row").filter(has_text="Vor dem Höhlenbesuch")).to_have_count(1)
+        ok("   Manueller Speicherpunkt angelegt")
+
+        # 14. Neustart
+        page.wait_for_timeout(600)
+        page.close()
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(URL)
+        expect(page.get_by_test_id("character-card")).to_have_count(2)
+        expect(page.get_by_test_id("current-location")).to_contain_text("Testturm")
+        page.goto(URL + "#/inventar")
+        expect(page.get_by_test_id("gold-party")).to_have_text("42")
+        page.goto(URL + "#/quests")
+        page.get_by_role("tab", name=re.compile("Abgeschlossen")).click()
+        expect(page.get_by_test_id("quest-card").filter(has_text="Der verlorene Ring")).to_have_count(1)
+        page.goto(URL + "#/npcs")
+        expect(page.locator('[data-testid=npc-card][data-name="Hennig der Bauer"]')).to_have_count(1)
+        page.goto(URL + "#/wuerfel")
+        expect(page.get_by_test_id("dice-log").locator("li")).not_to_have_count(0)
+        page.goto(URL + "#/spielstand")
+        expect(page.get_by_test_id("snapshot-row").filter(has_text="Vor dem Höhlenbesuch")).to_have_count(1)
+        ok("14. Nach Neustart sind alle Daten vorhanden")
+
+        # 15. Ausrüstung: Figur und Werte folgen dem Inventar
+        page.goto(URL + "#/helden")
+        page.get_by_test_id("character-card").first.locator("a").first.click()
+        hero_url = page.url
+        page.get_by_role("tab", name="Werte").click()
+        ac0 = int(page.get_by_test_id("ac-value").inner_text())
+        page.get_by_role("tab", name="Aussehen & Ausrüstung").click()
+        fig = page.get_by_test_id("figure-full").first
+        src0 = fig.get_attribute("src")
+        page.screenshot(path=f"{SHOTS}/14-aussehen.png")
+        page.get_by_role("tab", name="Ausrüstung", exact=True).click()
+        shield_row = page.get_by_test_id("item-row").filter(has_text="Wappenschild")
+        shield_row.get_by_test_id("item-equip").click()   # ablegen
+        page.get_by_role("tab", name="Werte").click()
+        expect(page.get_by_test_id("ac-value")).to_have_text(str(ac0 - 2))
+        page.get_by_role("tab", name="Aussehen & Ausrüstung").click()
+        src1 = page.get_by_test_id("figure-full").first.get_attribute("src")
+        assert src1 != src0, "Figur hat sich beim Ablegen nicht geändert"
+        # Rüstung beschädigen
+        page.get_by_role("tab", name="Ausrüstung", exact=True).click()
+        page.get_by_test_id("item-row").filter(has_text="Kettenpanzer").locator("button").nth(0).click()
+        page.get_by_test_id("item-condition").select_option("beschaedigt")
+        page.get_by_test_id("item-save").click()
+        page.get_by_role("tab", name="Werte").click()
+        expect(page.get_by_test_id("ac-value")).to_have_text(str(ac0 - 3))
+        # Schild wieder anlegen
+        page.get_by_role("tab", name="Ausrüstung", exact=True).click()
+        page.get_by_test_id("item-row").filter(has_text="Wappenschild").get_by_test_id("item-equip").click()
+        page.get_by_role("tab", name="Werte").click()
+        expect(page.get_by_test_id("ac-value")).to_have_text(str(ac0 - 1))
+        # Neustart: Zustand bleibt
+        page.wait_for_timeout(600)
+        page.reload()
+        page.goto(hero_url)
+        page.get_by_role("tab", name="Werte").click()
+        expect(page.get_by_test_id("ac-value")).to_have_text(str(ac0 - 1))
+        page.get_by_role("tab", name="Aussehen & Ausrüstung").click()
+        page.screenshot(path=f"{SHOTS}/15-aussehen-beschaedigt.png")
+        ok(f"15. Ausrüstung: Schild ab (RK {ac0}→{ac0-2}), Rüstung beschädigt, Schild an (RK {ac0-1}), Figur ändert sich, bleibt nach Neustart")
+
+        # Screenshots weiterer Ansichten (Desktop)
+        page.get_by_test_id("dm-toggle").first.click()
+        page.goto(URL)
+        page.screenshot(path=f"{SHOTS}/10-dashboard-desktop.png", full_page=True)
+        page.goto(URL + "#/karte")
+        page.get_by_role("link", name=re.compile("Goblinhöhlen")).click()
+        page.wait_for_timeout(800)
+        page.screenshot(path=f"{SHOTS}/11-dungeon-sl.png")
+        page.get_by_test_id("dm-toggle").first.click()
+        page.wait_for_timeout(300)
+        page.screenshot(path=f"{SHOTS}/12-dungeon-spieler.png")
+        page.goto(URL + "#/quests")
+        page.screenshot(path=f"{SHOTS}/13-quests.png")
+
+        # Mobile Ansicht
+        m = browser.new_context(viewport={"width": 412, "height": 915}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        mp = m.new_page()
+        mp.goto(URL)
+        mp.wait_for_timeout(400)
+        mp.screenshot(path=f"{SHOTS}/20-mobil-dashboard.png")
+        mp.goto(URL + "#/karte")
+        mp.get_by_test_id("open-world-map").click()
+        mp.wait_for_timeout(1200)
+        mp.screenshot(path=f"{SHOTS}/21-mobil-karte.png")
+        mp.get_by_role("button", name="Mehr").click()
+        mp.wait_for_timeout(300)
+        mp.screenshot(path=f"{SHOTS}/22-mobil-mehr.png")
+
+        real_errors = [e for e in errors if "favicon" not in e]
+        print("Konsolenfehler:", real_errors or "keine")
+        browser.close()
+
+run()
+print(f"\n{len(results)} Prüfungen erfolgreich.")
