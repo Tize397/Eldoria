@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { Campaign } from './types';
 import { APP_VERSION, SCHEMA_VERSION } from './types';
+import { enrichSpell } from './spells';
 import { defaultAppearance } from './equipment';
 
 export const SAVE_FORMAT = 'eldoria-campaign';
@@ -74,9 +75,10 @@ export function fillDefaults(c: any): Campaign {
     chapter: '', ingameDate: '', partyResources: [], combat: null, dmBriefing: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     ...c,
     characters: (c.characters ?? []).map((ch: any) => ({
-      xp: 0, tempHp: 0, speed: 9, acMode: 'manuell', acMisc: 0, acMiscLabel: '', initiativeMisc: 0, hitDie: 8, savingThrows: [], skills: {}, attacks: [], classFeatures: [], traits: [], spells: [], spellSlots: [], conditions: [], deathSaves: { successes: 0, failures: 0 }, notes: '', backstory: '', background: '', race: '', className: '', player: '',
+      xp: 0, tempHp: 0, speed: 9, acMode: 'manuell', acMisc: 0, acMiscLabel: '', initiativeMisc: 0, hitDie: 8, savingThrows: [], skills: {}, attacks: [], classFeatures: [], traits: [], spellSlots: [], conditions: [], deathSaves: { successes: 0, failures: 0 }, notes: '', backstory: '', background: '', race: '', className: '', player: '',
       ...ch,
       appearance: { ...defaultAppearance(ch.race), ...(ch.appearance ?? {}) },
+      spells: (ch.spells ?? []).map((sp: any) => enrichSpell(sp)),
     })),
   } as Campaign;
 }

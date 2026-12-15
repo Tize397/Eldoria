@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Heart, Minus, Plus, Shield, Zap, Footprints } from 'lucide-react';
+import { Heart, Minus, Plus, Shield, Zap, Footprints, Trash2 } from 'lucide-react';
 import type { Character } from '../core/types';
 import { fmtMod, initiative, hpState } from '../core/rules';
-import { changeHp } from '../state/actions';
-import { Badge, HpBar, HpWarning, cn } from './components';
+import { changeHp, deleteCharacter } from '../state/actions';
+import { useToast } from '../state/store';
+import { Badge, HpBar, HpWarning, Modal, cn } from './components';
 import { CharacterFigure } from './figure';
 import { effectiveStats } from '../core/equipment';
 
@@ -51,11 +52,11 @@ export function StatPill({ icon, label, value }: { icon: React.ReactNode; label:
   );
 }
 
-export function CharacterSummaryCard({ ch, showHpControls = true }: { ch: Character; showHpControls?: boolean }) {
+export function CharacterSummaryCard({ ch, showHpControls = true, deletable = true }: { ch: Character; showHpControls?: boolean; deletable?: boolean }) {
   const st = hpState(ch.hp, ch.maxHp);
   const stats = effectiveStats(ch);
   return (
-    <div className={cn('card flex gap-3 p-4 transition', (st === 'kritisch' || st === 'bewusstlos') && 'border-blood-500/60 shadow-[0_0_0_1px_rgba(194,65,47,0.4),0_8px_30px_rgba(194,65,47,0.15)]')} data-testid="character-card">
+    <div className={cn('card relative flex gap-3 p-4 transition', (st === 'kritisch' || st === 'bewusstlos') && 'border-blood-500/60 shadow-[0_0_0_1px_rgba(194,65,47,0.4),0_8px_30px_rgba(194,65,47,0.15)]')} data-testid="character-card">
       <a href={`#/held/${ch.id}`} className="-my-1 flex w-[92px] shrink-0 items-end justify-center rounded-xl bg-gradient-to-b from-ink-800/0 via-ink-800/60 to-ink-950 sm:w-[112px]" title={`${ch.name} – Charakterbogen öffnen`}>
         <CharacterFigure ch={ch} className="h-[200px] w-auto sm:h-[230px]" />
       </a>
@@ -65,6 +66,7 @@ export function CharacterSummaryCard({ ch, showHpControls = true }: { ch: Charac
           <div className="truncate text-sm text-parchment-200/70">{ch.race} {ch.className} · Stufe {ch.level}</div>
           {ch.player && <div className="truncate text-xs text-parchment-200/45">Spieler: {ch.player}</div>}
         </a>
+        {deletable && <DeleteHeroButton ch={ch} />}
         <div className="mt-3 grid grid-cols-3 gap-2">
           <StatPill icon={<Shield size={11} />} label="RK" value={stats.ac} />
           <StatPill icon={<Zap size={11} />} label="Init." value={fmtMod(initiative(ch))} />
@@ -78,5 +80,22 @@ export function CharacterSummaryCard({ ch, showHpControls = true }: { ch: Charac
         )}
       </div>
     </div>
+  );
+}
+
+/** Papierkorb mit Bestätigungsdialog. */
+export function DeleteHeroButton({ ch, className }: { ch: Character; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const toast = useToast();
+  return (
+    <>
+      <button type="button" className={className ?? 'btn-ghost absolute right-2 top-2 !min-h-[34px] !px-2 text-parchment-200/40 hover:text-blood-400'} onClick={() => setOpen(true)} aria-label={`${ch.name} löschen`} title={`${ch.name} löschen`} data-testid="delete-hero">
+        <Trash2 size={15} />
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Held löschen?" footer={<><button className="btn-ghost" onClick={() => setOpen(false)}>Abbrechen</button><button className="btn-danger" data-testid="delete-hero-confirm" onClick={() => { deleteCharacter(ch.id); setOpen(false); toast(`${ch.name} wurde gelöscht.`, 'info'); }}><Trash2 size={15} /> Endgültig löschen</button></>}>
+        <p className="text-sm">Soll <b>{ch.name}</b> ({ch.race} {ch.className}, Stufe {ch.level}) mit Inventar und Ausrüstung gelöscht werden?</p>
+        <p className="mt-2 text-xs text-parchment-200/60">Falls ihr es euch anders überlegt: Unter „Spielstand & Claude → Speicherpunkte“ liegen automatische Sicherungen.</p>
+      </Modal>
+    </>
   );
 }

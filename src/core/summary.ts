@@ -1,13 +1,17 @@
 // Erzeugt die Textzusammenfassung „Spielstand für Dungeon Master kopieren“.
 import type { Campaign, Character, Item } from './types';
 import { ABILITIES, type Ability } from './types';
-import { ABILITY_LABELS, abilityMod, fmtMod, initiative, passivePerception, proficiencyBonus, attackBonus, spellSaveDc, MARKER_LABELS, NPC_RELATION_LABELS, NPC_STATUS_LABELS, CATEGORY_LABELS } from './rules';
+import { ABILITY_LABELS, abilityMod, fmtMod, initiative, passivePerception, proficiencyBonus, attackBonus, spellSaveDc, spellAttackBonus, spellMod, savingThrowBonus, skillBonus, SKILLS, MARKER_LABELS, NPC_RELATION_LABELS, NPC_STATUS_LABELS, CATEGORY_LABELS } from './rules';
+import { spellInfo } from './spells';
+import { allEnemyTemplates, ENCOUNTERS } from './encounters';
+import { ARENAS } from './arenas';
+import { catalogForDm } from './catalog';
 import { CHANGE_FORMAT_HELP } from './changes';
 import { effectiveStats, formatAcParts, fmtDamage, gearOf, SLOT_LABELS } from './equipment';
 
 export interface SummaryOptions {
   includeDmSecrets: boolean; // Spielleiter-Briefing: unentdeckte Orte, Geheimnisse, DM-Notizen
-  includeProtocolHelp: boolean; // Anleitung für das Änderungsprotokoll
+  includeProtocolHelp?: boolean; // veraltet – Format, Katalog, Gegner und Arenen werden immer mitgeliefert
   journalCount: number;
 }
 
@@ -21,15 +25,28 @@ function charBlock(c: Character): string {
     `${c.race} ${c.className}, Stufe ${c.level}, ${c.xp} EP`,
     `TP ${c.hp}/${c.maxHp}${c.tempHp ? ` (+${c.tempHp} temp.)` : ''} | RK ${st.ac}${st.acAuto ? ` (${formatAcParts(st.acParts)})` : ''} | Initiative ${fmtMod(initiative(c))} | Bewegung ${st.speed} m | Übungsbonus +${proficiencyBonus(c.level)} | Passive Wahrnehmung ${passivePerception(c)}`,
     `Attribute: ${abil}`,
-    `Rettungswürfe geübt: ${c.savingThrows.map((s) => ABILITY_LABELS[s].short).join(', ') || '–'}`,
+    `Rettungswürfe: ${(['str', 'dex', 'con', 'int', 'wis', 'cha'] as Ability[]).map((a) => `${ABILITY_LABELS[a].short} ${fmtMod(savingThrowBonus(c, a) + st.saveBonus)}${c.savingThrows.includes(a) ? '*' : ''}`).join(', ')} (* = geübt)`,
+    `Geübte Fertigkeiten: ${SKILLS.filter((sk) => c.skills[sk.id]).map((sk) => `${sk.label} ${fmtMod(skillBonus(c, sk.id))}`).join(', ') || 'keine'}`,
   ];
   if (st.warnings.length) lines.push(`Nicht geübt: ${st.warnings.map((w) => `${w.itemName} (${w.effect})`).join('; ')}`);
   const atk = [...st.attacks.map((a) => `${a.name} ${fmtMod(a.bonus)} (${fmtDamage(a)} ${a.damageType})`), ...c.attacks.map((a) => `${a.name} ${fmtMod(attackBonus(c, a.ability, a.proficient, a.bonusExtra))} (${a.damage} ${a.damageType})`)];
   if (atk.length) lines.push(`Angriffe: ${atk.join('; ')}`);
   if (st.stealthDisadv) lines.push('Rüstung: Nachteil auf Heimlichkeit');
   if (st.saveBonus) lines.push(`Rettungswürfe +${st.saveBonus} durch Ausrüstung`);
-  if (c.spellSlots.length) lines.push(`Zauberplätze: ${c.spellSlots.map((s) => `Grad ${s.level}: ${s.max - s.used}/${s.max}`).join(', ')}${spellSaveDc(c) ? ` | Zauber-SG ${spellSaveDc(c)}` : ''}`);
-  if (c.spells.length) lines.push(`Zauber: ${c.spells.map((s) => `${s.name}${s.level === 0 ? ' (Trick)' : ` (${s.level})`}`).join(', ')}`);
+  if (c.spellcastingAbility) lines.push(`Zauberwirken: ${ABILITY_LABELS[c.spellcastingAbility].long} | Zauberangriff ${fmtMod(spellAttackBonus(c)!)} | Zauber-SG ${spellSaveDc(c)}`);
+  if (c.spellSlots.length) lines.push(`Zauberplätze: ${c.spellSlots.map((s) => `Grad ${s.level}: ${s.max - s.used}/${s.max} frei`).join(', ')}`);
+  if (c.spells.length) {
+    lines.push('Zauber:');
+    c.spells.forEach((sp) => {
+      const info = spellInfo(sp);
+      let mech = '';
+      if (info?.kind === 'angriff') mech = `Zauberangriff ${fmtMod(spellAttackBonus(c) ?? 0)}, ${info.damage} ${info.damageType ?? ''}`;
+      else if (info?.kind === 'rettungswurf') mech = `${info.save ? ABILITY_LABELS[info.save].short : ''}-Rettungswurf gegen SG ${spellSaveDc(c)}${info.damage ? `, ${info.damage} ${info.damageType ?? ''}${info.halfOnSave ? ' (halb bei Erfolg)' : ''}` : ''}`;
+      else if (info?.kind === 'auto') mech = `trifft automatisch, ${info.damage} ${info.damageType ?? ''}`;
+      else if (info?.kind === 'heilung') mech = `heilt ${info.damage}${info.addMod ? fmtMod(spellMod(c)) : ''} TP`;
+      lines.push(`- ${sp.name} (${sp.level === 0 ? 'Zaubertrick, beliebig oft' : `Grad ${sp.level}, verbraucht Zauberplatz`})${mech ? `: ${mech.trim()}` : ''}${sp.description ? ` – ${sp.description}` : ''}`);
+    });
+  }
   if (c.classFeatures.length || c.traits.length) lines.push(`Fähigkeiten: ${[...c.classFeatures, ...c.traits].map((f) => f.name).join(', ')}`);
   lines.push(`Zustände: ${c.conditions.length ? c.conditions.join(', ') : 'keine'}`);
   lines.push(`Gold: ${c.gold}`);
@@ -52,7 +69,7 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
   out.push(loc ? `${loc.mk.name} (${MARKER_LABELS[loc.mk.type]}, Karte „${loc.map.name}“)${loc.mk.description ? ` – ${loc.mk.description}` : ''}` : `Freie Position auf der Karte „${world.name}“ (x ${Math.round(c.party.x)}, y ${Math.round(c.party.y)})`);
   out.push('');
   out.push(`## Gruppe`);
-  if (!c.characters.length) out.push('Noch keine Charaktere angelegt.');
+  if (!c.characters.length) out.push('Noch keine Charaktere angelegt – die Spieler erstellen sie in der App (Helden → Neuer Held).');
   c.characters.forEach((ch) => {
     out.push(charBlock(ch));
     out.push('');
@@ -118,7 +135,6 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
         out.push(`- ${m.name}: ${m.areas.map((a) => `${a.name}${a.discovered ? '' : ' (unentdeckt)'}${a.dmNotes ? ` – ${a.dmNotes}` : ''}`).join('; ')}`);
       });
     }
-    if (c.enemies.length) out.push(`Gegnervorlagen: ${c.enemies.map((e) => `${e.name} (TP ${e.maxHp}, RK ${e.ac})`).join(', ')}`);
   }
   if (c.combat?.started) {
     out.push('');
@@ -129,14 +145,31 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
     });
   }
 
-  if (opts.includeProtocolHelp) {
-    out.push('');
-    out.push(`## Bitte an den Dungeon Master`);
-    out.push(`Wenn wir am Ende einer Szene „Änderungen bitte“ sagen, fasse alle Änderungen an Spielwerten als JSON in genau diesem Format zusammen (nur benötigte Einträge; Namen exakt wie oben; Ziel „Gruppe“ für das Gruppeninventar; delta negativ = Abzug):`);
-    out.push('```json');
-    out.push(CHANGE_FORMAT_HELP);
-    out.push('```');
-    out.push(`Gültige Kategorien für Gegenstände: ${Object.keys(CATEGORY_LABELS).join(', ')}. Ortstypen: kingdom, city, village, forest, mountain, river, lake, ruin, dungeon, special.`);
-  }
+  out.push('');
+  out.push(`## Gegner (Werte für Kämpfe)`);
+  allEnemyTemplates(c).forEach((e) => out.push(`- ${e.name}: TP ${e.maxHp}, RK ${e.ac}, Bewegung ${e.speed} m, Initiative ${fmtMod(e.initiativeBonus)}, Angriffe: ${e.attacks}${e.notes ? `. ${e.notes}` : ''}`));
+
+  out.push('');
+  out.push(`## Kampfarenen (für „startCombat“ – ID angeben)`);
+  const byTheme = new Map<string, string[]>();
+  ARENAS.forEach((a) => byTheme.set(a.theme, [...(byTheme.get(a.theme) ?? []), `${a.id} ${a.name} (${a.cols}×${a.rows})`]));
+  byTheme.forEach((list, theme) => out.push(`- ${theme}: ${list.join('; ')}`));
+  out.push(`Fertige Begegnungen: ${ENCOUNTERS.map((e) => `${e.name} [${e.arena}: ${e.enemies.map((x) => `${x.count}× ${x.name}`).join(', ')}]`).join('; ')}`);
+
+  out.push('');
+  out.push(`## Ausrüstungskatalog (diese Namen verwenden – Werte und Aussehen ergänzt die App automatisch)`);
+  out.push(catalogForDm());
+  out.push('Magische Varianten: Name mit „+1“, „+2“ oder „+3“ und dazu "magicBonus" angeben.');
+
+  out.push('');
+  out.push(`## So arbeitest du mit der Eldoria-App`);
+  out.push(`- Die Spieler würfeln selbst in der App. Die App kennt alle Boni (Angriffe, Zauber, Fertigkeiten) – nenne nur, WAS gewürfelt werden soll und den Schwierigkeitsgrad (SG).`);
+  out.push(`- Für einen Kampf: Gib im JSON „startCombat“ mit Arena-ID und Gegnern aus der Gegnerliste an. Die App stellt alles auf, die Spieler würfeln Initiative und die Gegner greifen über Knöpfe an.`);
+  out.push(`- Gegenstände immer mit Namen aus dem Katalog vergeben.`);
+  out.push(`- Wenn wir „Änderungen bitte“ sagen, fasse alle Änderungen seit der letzten Zusammenfassung als JSON in genau diesem Format zusammen (nur benötigte Einträge; Namen exakt wie oben; Ziel „Gruppe“ für das Gruppeninventar; delta negativ = Abzug):`);
+  out.push('```json');
+  out.push(CHANGE_FORMAT_HELP);
+  out.push('```');
+  out.push(`Gültige Kategorien für Gegenstände: ${Object.keys(CATEGORY_LABELS).join(', ')}. Ortstypen: kingdom, city, village, forest, mountain, river, lake, ruin, dungeon, special.`);
   return out.join('\n');
 }

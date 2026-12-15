@@ -6,6 +6,9 @@ import { applyDamage, applyHealing, levelForXp } from './rules';
 import { uid } from './id';
 import { item as makeItem } from './seed';
 import { equipItem, unequipItem, detectGear } from './equipment';
+import { createCombat, findTemplate } from './encounters';
+import { findCatalog, itemFromCatalog } from './catalog';
+import { findArena } from './arenas';
 
 export const CHANGE_FORMAT = 'eldoria-changes';
 
@@ -26,7 +29,7 @@ export const changeSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('xp'), character: target, delta: z.number().int().min(-10000).max(100000) }),
   z.object({ op: z.literal('level'), character: target, set: z.number().int().min(1).max(20) }),
   z.object({ op: z.literal('gold'), target, delta: z.number().int().min(-100000).max(100000) }),
-  z.object({ op: z.literal('addItem'), target, item: z.object({ name, category: z.enum(itemCategories).optional(), quantity: z.number().int().min(1).max(999).optional(), description: text.optional(), value: z.number().min(0).max(1000000).optional(), rarity: z.enum(rarities).optional(), weight: z.number().min(0).max(1000).optional() }) }),
+  z.object({ op: z.literal('addItem'), target, item: z.object({ name, category: z.enum(itemCategories).optional(), quantity: z.number().int().min(1).max(999).optional(), description: text.optional(), value: z.number().min(0).max(1000000).optional(), rarity: z.enum(rarities).optional(), weight: z.number().min(0).max(1000).optional(), magicBonus: z.number().int().min(0).max(3).optional() }), equip: z.boolean().optional() }),
   z.object({ op: z.literal('removeItem'), target, item: name, quantity: z.number().int().min(1).max(999).optional() }),
   z.object({ op: z.literal('condition'), character: target, add: z.string().max(60).optional(), remove: z.string().max(60).optional() }),
   z.object({ op: z.literal('spellSlot'), character: target, level: z.number().int().min(1).max(9), delta: z.number().int().min(-9).max(9) }),
@@ -43,6 +46,8 @@ export const changeSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('setIngameDate'), date: z.string().min(1).max(80) }),
   z.object({ op: z.literal('addTask'), text: z.string().min(1).max(300) }),
   z.object({ op: z.literal('completeTask'), text: z.string().min(1).max(300) }),
+  z.object({ op: z.literal('startCombat'), name: z.string().max(80).optional(), arena: z.string().max(80).optional(), enemies: z.array(z.object({ name, count: z.number().int().min(1).max(12) })).min(1).max(8) }),
+  z.object({ op: z.literal('endCombat') }),
   z.object({ op: z.literal('equip'), character: target, item: name, equipped: z.boolean().optional() }),
   z.object({ op: z.literal('itemCondition'), target, item: name, condition: z.enum(['intakt', 'beschaedigt', 'zerstoert']) }),
 ]);
@@ -181,12 +186,26 @@ function step(c: Campaign, ch: Change): { summary: string } {
     case 'addItem': {
       const inv = findInventory(c, ch.target) ?? fail(`Ziel „${ch.target}“ nicht gefunden`);
       const qty = ch.item.quantity ?? 1;
-      const existing = inv.items.find((i) => norm(i.name) === norm(ch.item.name));
+      const finalName = ch.item.magicBonus && !/\+\d\s*$/.test(ch.item.name) ? `${ch.item.name.trim()} +${ch.item.magicBonus}` : ch.item.name;
+      const existing = inv.items.find((i) => norm(i.name) === norm(finalName));
       let items: Item[];
       if (existing) items = inv.items.map((i) => (i === existing ? { ...i, quantity: i.quantity + qty } : i));
-      else items = [...inv.items, makeItem(ch.item.name, (ch.item.category ?? 'sonstiges') as ItemCategory, { quantity: qty, description: ch.item.description ?? '', value: ch.item.value ?? 0, rarity: ch.item.rarity ?? 'gewoehnlich', weight: ch.item.weight })];
+      else {
+        // Bekannte Katalognamen bekommen Werte, Ausrüstungstyp und Aussehen automatisch
+        const cat = findCatalog(ch.item.name);
+        const created = cat
+          ? { ...itemFromCatalog(cat, { quantity: qty, magicBonus: ch.item.magicBonus, name: finalName }), ...(ch.item.description ? { description: ch.item.description } : {}), ...(ch.item.rarity ? { rarity: ch.item.rarity } : {}), ...(ch.item.value !== undefined ? { value: ch.item.value } : {}) }
+          : { ...makeItem(finalName, (ch.item.category ?? 'sonstiges') as ItemCategory, { quantity: qty, description: ch.item.description ?? '', value: ch.item.value ?? 0, rarity: ch.item.rarity ?? 'gewoehnlich', weight: ch.item.weight }), ...(ch.item.magicBonus ? { magicBonus: ch.item.magicBonus } : {}) };
+        items = [...inv.items, created];
+      }
       inv.set(items, inv.gold);
-      return { summary: `${inv.label}: +${qty}× ${ch.item.name}` };
+      let extra = '';
+      if (ch.equip && !isParty(ch.target)) {
+        const p = findCharacter(c, ch.target)!;
+        const it = p.inventory.find((i) => norm(i.name) === norm(finalName));
+        if (it && it.gearId) { equipItem(p, it.id); extra = ' (angelegt)'; }
+      }
+      return { summary: `${inv.label}: +${qty}× ${finalName}${extra}` };
     }
     case 'removeItem': {
       const inv = findInventory(c, ch.target) ?? fail(`Ziel „${ch.target}“ nicht gefunden`);
@@ -319,6 +338,19 @@ function step(c: Campaign, ch: Change): { summary: string } {
       t.done = true;
       return { summary: `Aufgabe erledigt: ${t.text}` };
     }
+    case 'startCombat': {
+      if (c.combat?.started) fail('Es läuft bereits ein Kampf – erst beenden');
+      if (!c.characters.length) fail('Es gibt noch keine Helden');
+      const arena = ch.arena ? findArena(ch.arena) ?? fail(`Arena „${ch.arena}“ nicht gefunden`) : undefined;
+      ch.enemies.forEach((e) => findTemplate(c, e.name) ?? fail(`Gegner „${e.name}“ unbekannt`));
+      c.combat = createCombat(c, { name: ch.name, arena: arena?.id, enemies: ch.enemies });
+      return { summary: `Kampf vorbereitet: ${arena?.name ?? 'Leeres Feld'} – ${ch.enemies.map((e) => `${e.count}× ${e.name}`).join(', ')}` };
+    }
+    case 'endCombat': {
+      if (!c.combat) fail('Es läuft kein Kampf');
+      c.combat = null;
+      return { summary: 'Kampf beendet' };
+    }
   }
 }
 
@@ -371,7 +403,8 @@ export const CHANGE_FORMAT_HELP = `{
     { "op": "hp", "character": "<Name>", "delta": -5 },
     { "op": "gold", "target": "Gruppe", "delta": 25 },
     { "op": "xp", "character": "<Name>", "delta": 50 },
-    { "op": "addItem", "target": "<Name oder Gruppe>", "item": { "name": "Heiltrank", "category": "trank", "quantity": 1, "value": 50 } },
+    { "op": "addItem", "target": "<Name oder Gruppe>", "item": { "name": "Heiltrank", "quantity": 1 } },
+    { "op": "addItem", "target": "<Name>", "item": { "name": "Langschwert +1", "magicBonus": 1 }, "equip": true },
     { "op": "removeItem", "target": "<Name oder Gruppe>", "item": "Fackel", "quantity": 1 },
     { "op": "condition", "character": "<Name>", "add": "Vergiftet" },
     { "op": "spellSlot", "character": "<Name>", "level": 1, "delta": -1 },
@@ -387,8 +420,10 @@ export const CHANGE_FORMAT_HELP = `{
     { "op": "setChapter", "chapter": "Kapitel 2 – ..." },
     { "op": "setIngameDate", "date": "5. Tag des Erntemonds" },
     { "op": "equip", "character": "<Name>", "item": "Kettenhemd", "equipped": true },
-    { "op": "itemCondition", "target": "<Name oder Gruppe>", "item": "Rundschild", "condition": "beschaedigt" },
+    { "op": "itemCondition", "target": "<Name oder Gruppe>", "item": "Holzschild", "condition": "beschaedigt" },
     { "op": "addTask", "text": "..." },
-    { "op": "completeTask", "text": "..." }
+    { "op": "completeTask", "text": "..." },
+    { "op": "startCombat", "name": "Goblin-Hinterhalt", "arena": "wald-1", "enemies": [{ "name": "Goblin", "count": 2 }] },
+    { "op": "endCombat" }
   ]
 }`;

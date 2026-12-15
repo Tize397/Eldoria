@@ -66,7 +66,8 @@ export const GEAR: GearDef[] = [
   X('fackel', 'Fackel', 'offHand', 'fackel', ['fackel']),
   X('laterne', 'Laterne', 'offHand', 'laterne', ['laterne', 'lampe']),
   X('symbol', 'Heiliges Symbol', 'offHand', 'heiliges_symbol', ['heiliges symbol', 'symbol', 'reliquie']),
-  X('kristallkugel', 'Kristallkugel', 'offHand', 'kristallkugel', ['kristallkugel', 'kugel', 'orb']),
+  X('kristallkugel', 'Kristallkugel', 'offHand', 'kristallkugel', ['kristallkugel', 'kugel', 'orb'], { category: 'magisch', description: 'Arkaner Zauberfokus.' }),
+  X('kristall', 'Kristall (Zauberfokus)', 'offHand', 'kristallkugel', ['kristall', 'zauberfokus', 'arkaner fokus', 'fokus'], { category: 'magisch', description: 'Arkaner Zauberfokus. Magische Kristalle (+1 bis +3) erhöhen den Zauberangriff.' }),
   // Kopf
   X('nasalhelm', 'Nasalhelm', 'head', 'nasal', ['nasalhelm', 'helm'], { category: 'ruestung' }),
   X('topfhelm', 'Topfhelm', 'head', 'topf', ['topfhelm', 'kübelhelm', 'vollhelm']),

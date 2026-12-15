@@ -152,3 +152,11 @@ export function setCondition(ref: InvRef, itemId: string, condition: ItemConditi
     if (condition === 'zerstoert') { it.equipped = false; it.slotUsed = undefined; }
   });
 }
+
+/** Held löschen – auch aus einem laufenden Kampf entfernen. */
+export function deleteCharacter(id: string) {
+  update((c) => {
+    c.characters = c.characters.filter((x) => x.id !== id);
+    if (c.combat) c.combat.units = c.combat.units.filter((u) => u.characterId !== id);
+  });
+}

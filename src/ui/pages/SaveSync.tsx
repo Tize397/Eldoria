@@ -46,15 +46,14 @@ function DmSummaryCard() {
   const dm = useStore((s) => s.dmMode);
   const toast = useToast();
   const [secrets, setSecrets] = useState(false);
-  const [help, setHelp] = useState(true);
   const [count, setCount] = useState(5);
   const [show, setShow] = useState(false);
-  const text = useMemo(() => buildDmSummary(c, { includeDmSecrets: secrets && dm, includeProtocolHelp: help, journalCount: count }), [c, secrets, help, count, dm]);
+  const text = useMemo(() => buildDmSummary(c, { includeDmSecrets: secrets && dm, journalCount: count }), [c, secrets, count, dm]);
   return (
     <Card title={<span className="flex items-center gap-2"><Copy size={15} /> Spielstand für Dungeon Master kopieren</span>} className="xl:col-span-1">
       <p className="text-sm text-parchment-200/75">Erzeugt eine kompakte Zusammenfassung aller Spielwerte. Kopieren und zu Beginn der Sitzung (oder bei Bedarf) in die Claude-App einfügen.</p>
       <div className="mt-3 space-y-2 text-sm">
-        <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-gold-500" checked={help} onChange={(e) => setHelp(e.target.checked)} /> Anleitung für das Änderungsprotokoll anhängen</label>
+        <p className="text-xs text-parchment-200/60">Enthält immer: alle Heldenwerte, Zauber, Gegnerwerte, Ausrüstungskatalog, Kampfarenen und das Änderungsformat.</p>
         <label className="flex items-center gap-2"><span>Letzte Tagebucheinträge:</span><select className="input !min-h-[36px] !w-20" value={count} onChange={(e) => setCount(Number(e.target.value))}>{[3, 5, 10, 20].map((n) => <option key={n}>{n}</option>)}</select></label>
         {dm ? (
           <label className="flex items-start gap-2 rounded-xl border border-arcane-500/40 bg-arcane-500/10 p-2.5 text-arcane-400"><input type="checkbox" className="mt-0.5 h-5 w-5" checked={secrets} onChange={(e) => setSecrets(e.target.checked)} data-testid="summary-secrets" /> <span><b>Spielleiter-Briefing</b> einschließen: Plot, unentdeckte Orte, NPC-Geheimnisse. Ideal für die erste Sitzung, damit Claude die Welt kennt – Text dann nicht selbst lesen.</span></label>

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { UserPlus, Trash2, Plus, Dices, ArrowLeft, Sparkles, Star, ChevronRight, Check, Shirt, Backpack, Info } from 'lucide-react';
+import { UserPlus, Trash2, Plus, Dices, ArrowLeft, Sparkles, Star, ChevronRight, Check, Shirt, Backpack, Info, Lock } from 'lucide-react';
 import type { Ability, Character, SkillId, Feature, Attack, Spell } from '../../core/types';
 import { ABILITIES } from '../../core/types';
-import { ABILITY_LABELS, SKILLS, CONDITIONS, abilityMod, fmtMod, proficiencyBonus, skillBonus, savingThrowBonus, initiative, passivePerception, attackBonus, spellSaveDc, spellAttackBonus, levelForXp, nextLevelXp } from '../../core/rules';
-import { CLASSES, RACES, STANDARD_ARRAY, buildCharacter, suggestedAbilities } from '../../core/srd';
-import { useCampaign, useUpdate, useToast } from '../../state/store';
+import { ABILITY_LABELS, SKILLS, CONDITIONS, abilityMod, fmtMod, proficiencyBonus, skillBonus, savingThrowBonus, initiative, passivePerception, attackBonus, spellSaveDc, spellAttackBonus, spellMod, levelForXp, nextLevelXp } from '../../core/rules';
+import { CLASSES, RACES, STANDARD_ARRAY, buildCharacter, suggestedAbilities, BONUS_POINTS, BONUS_MAX_PER_ABILITY, START_ABILITY_CAP, raceBonus, bonusRoom } from '../../core/srd';
+import { useCampaign, useUpdate, useToast, useDm } from '../../state/store';
 import { updateChar } from '../../state/actions';
 import { uid } from '../../core/id';
 import { Badge, Card, ConfirmButton, EmptyState, Field, Modal, NumberInput, PageHeader, Tabs, TextInput, cn } from '../components';
@@ -16,6 +16,8 @@ import type { ItemCondition } from '../../core/types';
 import { CharacterSummaryCard, HpControl, StatPill } from '../shared';
 import { InventoryPanel } from '../items';
 import { useRoller } from '../RollOverlay';
+import { spellInfo, KIND_LABELS } from '../../core/spells';
+import { cantripDamage, withMod } from '../../core/combatActions';
 import { navigate } from '../router';
 
 export function CharactersPage() {
@@ -51,7 +53,11 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
   const [cls, setCls] = useState(CLASSES[0].name);
   const clsPreset = CLASSES.find((x) => x.name === cls)!;
   const racePreset = RACES.find((x) => x.name === race)!;
-  const [base, setBase] = useState<Record<Ability, number>>(() => suggestedAbilities(CLASSES[0]));
+  const zero = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 } as Record<Ability, number>;
+  const [bonus, setBonus] = useState<Record<Ability, number>>(zero);
+  const base = useMemo(() => suggestedAbilities(CLASSES.find((x) => x.name === cls)!), [cls]);
+  const spent = ABILITIES.reduce((sum, a) => sum + bonus[a], 0);
+  const withBonus = useMemo(() => { const r = { ...base }; ABILITIES.forEach((a) => (r[a] += bonus[a])); return r; }, [base, bonus]);
   const [skills, setSkills] = useState<SkillId[]>([]);
   const [background, setBackground] = useState('');
   const [backstory, setBackstory] = useState('');
@@ -60,10 +66,10 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
 
   const chooseClass = (n: string) => {
     setCls(n);
-    setBase(suggestedAbilities(CLASSES.find((x) => x.name === n)!));
+    setBonus(zero);
     setSkills([]);
   };
-  const preview = useMemo(() => buildCharacter({ name, player, race, className: cls, base, skills, background, backstory, appearance }), [name, player, race, cls, base, skills, background, backstory, appearance]);
+  const preview = useMemo(() => buildCharacter({ name, player, race, className: cls, base: withBonus, skills, background, backstory, appearance }), [name, player, race, cls, withBonus, skills, background, backstory, appearance]);
   const previewStats = effectiveStats(preview);
   const canNext = stepIdx === 0 ? name.trim().length > 0 : stepIdx === 3 ? skills.length === clsPreset.skillCount : true;
 
@@ -115,19 +121,31 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
       )}
       {stepIdx === 2 && (
         <div>
-          <p className="mb-3 text-sm text-parchment-200/70">Die Standardwerte <b>{STANDARD_ARRAY.join(', ')}</b> wurden passend zur Klasse {cls} verteilt. Du kannst sie frei anpassen; Volksboni werden automatisch addiert.</p>
+          <p className="mb-2 text-sm text-parchment-200/70">Die <b>Grundwerte</b> passen automatisch zu {race} und {cls}: Die Standardwerte {STANDARD_ARRAY.join(', ')} liegen auf den wichtigsten Attributen der Klasse, dazu kommt der Volksbonus.</p>
+          <div className={cn('mb-3 flex items-center justify-between rounded-xl border px-3 py-2 text-sm', spent === BONUS_POINTS ? 'border-moss-500/40 bg-moss-500/10 text-moss-400' : 'border-gold-500/50 bg-gold-500/10 text-gold-300')} data-testid="bonus-left">
+            <span>Bonuspunkte: noch <b>{BONUS_POINTS - spent}</b> von {BONUS_POINTS}</span>
+            <span className="text-xs opacity-80">max. +{BONUS_MAX_PER_ABILITY} pro Attribut · Höchstwert {START_ABILITY_CAP}</span>
+          </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {ABILITIES.map((a) => {
               const final = preview.abilities[a];
+              const rb = raceBonus(race, a);
+              const canAdd = bonusRoom(base[a], race, a, bonus[a], spent);
               return (
-                <div key={a} className={cn('rounded-xl border p-3', clsPreset.primary.includes(a) ? 'border-gold-500/50' : 'border-gold-700/25')}>
-                  <div className="mb-2 flex items-center justify-between text-xs uppercase tracking-wider text-parchment-200/60"><span>{ABILITY_LABELS[a].long}</span>{clsPreset.primary.includes(a) && <Star size={12} className="text-gold-400" />}</div>
-                  <NumberInput value={base[a]} min={3} max={18} onChange={(v) => setBase({ ...base, [a]: v })} ariaLabel={ABILITY_LABELS[a].long} compact />
-                  <div className="mt-2 text-center text-sm">Endwert <b className="text-gold-300">{final}</b> ({fmtMod(abilityMod(final))})</div>
+                <div key={a} className={cn('rounded-xl border p-3', clsPreset.primary.includes(a) ? 'border-gold-500/50' : 'border-gold-700/25')} data-testid={`ability-${a}`}>
+                  <div className="mb-1 flex items-center justify-between text-xs uppercase tracking-wider text-parchment-200/60"><span>{ABILITY_LABELS[a].long}</span>{clsPreset.primary.includes(a) && <Star size={12} className="text-gold-400" />}</div>
+                  <div className="text-xs text-parchment-200/55">Grund {base[a]}{rb ? ` + Volk ${rb}` : ''}{bonus[a] ? ` + Bonus ${bonus[a]}` : ''}</div>
+                  <div className="my-1 flex items-center justify-center gap-2">
+                    <button type="button" className="btn-icon !h-9 !w-9" disabled={bonus[a] === 0} onClick={() => setBonus({ ...bonus, [a]: bonus[a] - 1 })} aria-label={`${ABILITY_LABELS[a].long} Bonus verringern`}>−</button>
+                    <span className="w-10 text-center font-display text-2xl text-gold-300" data-testid={`final-${a}`}>{final}</span>
+                    <button type="button" className="btn-icon !h-9 !w-9" disabled={!canAdd} onClick={() => setBonus({ ...bonus, [a]: bonus[a] + 1 })} aria-label={`${ABILITY_LABELS[a].long} Bonus erhöhen`}>+</button>
+                  </div>
+                  <div className="text-center text-sm">Modifikator <b className="text-gold-300">{fmtMod(abilityMod(final))}</b></div>
                 </div>
               );
             })}
           </div>
+          {spent < BONUS_POINTS && <p className="mt-2 text-xs text-gold-400">Tipp: Verteile alle Bonuspunkte – am besten auf die mit ★ markierten Attribute deiner Klasse.</p>}
           <div className="mt-4 grid grid-cols-3 gap-2"><StatPill icon={null} label="TP" value={preview.maxHp} /><StatPill icon={null} label="RK" value={previewStats.ac} /><StatPill icon={null} label="Initiative" value={fmtMod(initiative(preview))} /></div>
           <p className="mt-2 text-xs text-parchment-200/50">RK = {formatAcParts(previewStats.acParts)}</p>
         </div>
@@ -248,6 +266,7 @@ type SetFn = (fn: (d: Character) => void) => void;
 
 function ValuesTab({ ch, set }: { ch: Character; set: SetFn }) {
   const roller = useRoller();
+  const dm = useDm();
   const stats = effectiveStats(ch);
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1fr] [&>*]:min-w-0">
@@ -259,11 +278,13 @@ function ValuesTab({ ch, set }: { ch: Character; set: SetFn }) {
               <button className="my-1 font-display text-3xl text-gold-300 hover:text-gold-200" title="Attributswurf" onClick={() => roller(`W20${fmtMod(abilityMod(ch.abilities[a]))}`, { label: `${ABILITY_LABELS[a].long}swurf`, roller: ch.name })} data-testid={`mod-${a}`}>
                 {fmtMod(abilityMod(ch.abilities[a]))}
               </button>
-              <NumberInput value={ch.abilities[a]} min={1} max={30} onChange={(v) => set((d) => { d.abilities[a] = v; })} ariaLabel={`${ABILITY_LABELS[a].long} Wert`} compact className="justify-center" />
+              {dm
+                ? <NumberInput value={ch.abilities[a]} min={1} max={20} onChange={(v) => set((d) => { d.abilities[a] = v; })} ariaLabel={`${ABILITY_LABELS[a].long} Wert`} compact className="justify-center" />
+                : <div className="flex items-center justify-center gap-1 text-sm text-parchment-200/80" data-testid={`ability-value-${a}`}><Lock size={12} className="text-parchment-200/40" /> {ch.abilities[a]}</div>}
             </div>
           ))}
         </div>
-        <p className="mt-3 text-xs text-parchment-200/50">Modifikator = (Wert − 10) ÷ 2, abgerundet. Tippe auf den Modifikator für einen Attributswurf.</p>
+        <p className="mt-3 text-xs text-parchment-200/50">Modifikator = (Wert − 10) ÷ 2, abgerundet. Tippe auf den Modifikator für einen Attributswurf.{dm ? ' Spielleiteransicht: Werte änderbar (Stufenaufstieg, Fluch, magischer Gegenstand), höchstens 20.' : ' Attribute sind nach der Erstellung festgelegt – Änderungen (z. B. beim Stufenaufstieg) in der Spielleiteransicht.'}</p>
       </Card>
       <div className="space-y-4">
         <Card title="Lebenspunkte"><HpControl ch={ch} />
@@ -487,7 +508,7 @@ function SpellsTab({ ch, set }: { ch: Character; set: SetFn }) {
             <details key={s.id} className="rounded-xl border border-gold-700/20 bg-ink-950/40">
               <summary className="flex min-h-[44px] cursor-pointer items-center gap-2 px-3">
                 <Badge tone={s.level === 0 ? 'gray' : 'blue'}>{s.level === 0 ? 'Trick' : `Grad ${s.level}`}</Badge>
-                <span className="flex-1 font-medium">{s.name}</span>
+                <span className="flex-1 font-medium">{s.name}{spellInfo(s) && spellInfo(s)!.kind !== 'effekt' && <span className="ml-2 text-xs font-normal text-parchment-200/50">{spellShort(ch, s)}</span>}</span>
                 {!s.prepared && <span className="text-xs text-parchment-200/40">nicht vorbereitet</span>}
               </summary>
               <div className="space-y-2 border-t border-gold-700/15 p-3">
@@ -497,6 +518,7 @@ function SpellsTab({ ch, set }: { ch: Character; set: SetFn }) {
                     {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((l) => <option key={l} value={l}>{l === 0 ? 'Trick' : `Grad ${l}`}</option>)}
                   </select>
                 </div>
+                <SpellMechanics ch={ch} s={s} upd={(fn) => upd(s.id, fn)} />
                 <TextInput multiline rows={3} value={s.description} onChange={(v) => upd(s.id, (x) => { x.description = v; })} placeholder="Wirkung" />
                 <div className="flex items-center justify-between">
                   <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={s.prepared} onChange={(e) => upd(s.id, (x) => { x.prepared = e.target.checked; })} /> Vorbereitet</label>
@@ -613,6 +635,51 @@ function ProfWarnings({ stats }: { stats: ReturnType<typeof effectiveStats> }) {
       <ul className="space-y-1 text-parchment-100/90">
         {stats.warnings.map((w) => <li key={w.itemId}><b>{w.itemName}:</b> {w.reason} – {w.effect}.</li>)}
       </ul>
+    </div>
+  );
+}
+
+function spellShort(ch: Character, s: Spell): string {
+  const info = spellInfo(s);
+  if (!info) return '';
+  const dmg = info.damage ? (s.level === 0 ? cantripDamage(info.damage, ch.level) : info.kind === 'heilung' && info.addMod ? withMod(info.damage, spellMod(ch)) : info.damage) : '';
+  if (info.kind === 'angriff') return `${fmtMod(spellAttackBonus(ch) ?? 0)} · ${dmg}${info.damageType ? ` ${info.damageType}` : ''}`;
+  if (info.kind === 'rettungswurf') return `${info.save ? ABILITY_LABELS[info.save].short : ''}-RW SG ${spellSaveDc(ch) ?? '–'}${dmg ? ` · ${dmg}` : ''}`;
+  if (info.kind === 'auto') return `trifft immer · ${dmg}`;
+  if (info.kind === 'heilung') return `heilt ${dmg}`;
+  return '';
+}
+
+/** Mechanik eines Zaubers: Würfelknöpfe und (für eigene Zauber) Einstellung von Art, Schaden, Rettungswurf. */
+function SpellMechanics({ ch, s, upd }: { ch: Character; s: Spell; upd: (fn: (x: Spell) => void) => void }) {
+  const roller = useRoller();
+  const info = spellInfo(s);
+  const atk = spellAttackBonus(ch);
+  const dmg = info?.damage ? (s.level === 0 ? cantripDamage(info.damage, ch.level) : info.kind === 'heilung' && info.addMod ? withMod(info.damage, spellMod(ch)) : info.damage) : '';
+  return (
+    <div className="space-y-2 rounded-lg border border-arcane-500/20 bg-arcane-500/5 p-2" data-testid="spell-mechanics">
+      {info?.short && <p className="text-xs text-parchment-200/70">{info.short}{info.range ? ` · Reichweite ${info.range}` : ''}</p>}
+      <div className="flex flex-wrap gap-1.5">
+        {info?.kind === 'angriff' && atk !== null && <button className="btn-secondary !min-h-[36px] !px-2.5 text-xs" onClick={() => roller(`W20${fmtMod(atk)}`, { label: `Zauberangriff ${s.name}`, roller: ch.name })} data-testid="spell-attack-roll"><Dices size={14} /> Angriff {fmtMod(atk)}</button>}
+        {info?.kind === 'rettungswurf' && <span className="chip border-gold-700/25 text-parchment-200/70">Ziel würfelt {info.save ? ABILITY_LABELS[info.save].short : ''}-Rettungswurf gegen SG {spellSaveDc(ch) ?? '–'}{info.halfOnSave ? ' (halber Schaden bei Erfolg)' : ''}</span>}
+        {dmg && <button className="btn-secondary !min-h-[36px] !px-2.5 text-xs" onClick={() => roller(dmg, { label: `${info?.kind === 'heilung' ? 'Heilung' : info?.kind === 'effekt' ? '' : 'Schaden'} ${s.name}`.trim(), roller: ch.name })} data-testid="spell-damage-roll"><Dices size={14} /> {info?.kind === 'heilung' ? 'Heilung' : info?.kind === 'effekt' ? 'Wurf' : 'Schaden'} {dmg}{info?.damageType ? ` ${info.damageType}` : ''}</button>}
+        {s.level > 0 && <span className="self-center text-xs text-parchment-200/50">Im Kampf verbraucht die Aktionsleiste den Zauberplatz automatisch; sonst oben einen Platz antippen.</span>}
+      </div>
+      <details className="text-xs">
+        <summary className="cursor-pointer text-parchment-200/50">Mechanik anpassen (für eigene Zauber)</summary>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <select className="input !min-h-[38px] text-sm" value={s.kind ?? ''} onChange={(e) => upd((x) => { x.kind = (e.target.value || undefined) as Spell['kind']; })} aria-label="Zauberart">
+            <option value="">– Art –</option>
+            {(Object.keys(KIND_LABELS) as (keyof typeof KIND_LABELS)[]).map((k) => <option key={k} value={k}>{KIND_LABELS[k]}</option>)}
+          </select>
+          <input className="input !min-h-[38px] text-sm" placeholder="Würfel z. B. 1W10" value={s.damage ?? ''} onChange={(e) => upd((x) => { x.damage = e.target.value || undefined; })} aria-label="Schadenswürfel" />
+          <input className="input !min-h-[38px] text-sm" placeholder="Schadensart" value={s.damageType ?? ''} onChange={(e) => upd((x) => { x.damageType = e.target.value || undefined; })} aria-label="Schadensart" />
+          <select className="input !min-h-[38px] text-sm" value={s.save ?? ''} onChange={(e) => upd((x) => { x.save = (e.target.value || undefined) as Ability | undefined; })} aria-label="Rettungswurf">
+            <option value="">– Rettungswurf –</option>
+            {ABILITIES.map((a) => <option key={a} value={a}>{ABILITY_LABELS[a].short}</option>)}
+          </select>
+        </div>
+      </details>
     </div>
   );
 }

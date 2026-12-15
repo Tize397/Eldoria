@@ -13,6 +13,9 @@ const useRollFx = create<{ current: DiceRoll | null; key: number; show: (r: Dice
   hide: () => set({ current: null }),
 }));
 
+/** Zeigt einen bereits gewürfelten Wurf animiert an (ohne ihn erneut zu protokollieren). */
+export const useShowRoll = () => useRollFx((s) => s.show);
+
 /** Würfelt, protokolliert und zeigt das Ergebnis animiert an. */
 export function useRoller() {
   const show = useRollFx((s) => s.show);

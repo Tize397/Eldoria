@@ -36,24 +36,41 @@ def run():
             page.get_by_test_id("wizard-next").click()
             page.get_by_test_id(f"class-{cls}").click()
             page.get_by_test_id("wizard-next").click()
+            # Bonuspunkte: Grundwert + max. 8 Punkte, höchstens +2 je Attribut
+            expect(page.get_by_test_id("bonus-left")).to_contain_text("8")
+            for ab in ["str", "dex", "con", "int", "wis", "cha"]:
+                for _ in range(3):
+                    btn = page.get_by_test_id(f"ability-{ab}").get_by_role("button", name=re.compile("Bonus erhöhen"))
+                    if btn.is_enabled(): btn.click()
+            for ab in ["str", "dex", "con", "int", "wis", "cha"]:
+                assert int(page.get_by_test_id(f"final-{ab}").inner_text()) <= 18
+            assert page.get_by_test_id(f"ability-cha").get_by_role("button", name=re.compile("Bonus erhöhen")).is_disabled()
             page.get_by_test_id("wizard-next").click()
             for s in skills:
                 page.get_by_test_id(f"skill-{s}").click()
             page.get_by_test_id("wizard-next").click()  # → Aussehen
             page.get_by_test_id("wizard-next").click()  # → Geschichte
             page.get_by_test_id("wizard-finish").click()
+            expect(page.get_by_test_id("wizard-finish")).to_have_count(0)
+            page.wait_for_timeout(450)
         create_hero("Kael", "Tim", "Kämpfer", ["athletik", "wahrnehmung"])
         create_hero("Lyra", "Lena", "Magier", ["arkane_kunde", "geschichte"])
         expect(page.get_by_test_id("character-card")).to_have_count(2)
         ok("1. Zwei Charaktere erstellt")
 
-        # 2. Charakterwerte verändern
+        ok("   Bonuspunkte: alle 8 verteilt, max. +2 je Attribut, kein Wert über 18")
+
+        # 2. Charakterwerte verändern – Attribute sind für Spieler gesperrt, nur in der Spielleiteransicht änderbar
         page.get_by_test_id("character-card").first.locator("a").first.click()
+        expect(page.get_by_test_id("ability-value-str")).to_be_visible()
+        assert page.get_by_label("Stärke Wert erhöhen").count() == 0
+        page.get_by_test_id("dm-toggle").first.click()
         before = page.get_by_test_id("mod-str").inner_text()
-        for _ in range(2):
-            page.get_by_label("Stärke Wert erhöhen").click()
+        page.get_by_label("Stärke Wert verringern").click()
+        page.get_by_label("Stärke Wert verringern").click()
         after = page.get_by_test_id("mod-str").inner_text()
-        assert int(after) == int(before) + 1, (before, after)
+        assert int(after) == int(before) - 1, (before, after)
+        page.get_by_test_id("dm-toggle").first.click()
         page.get_by_role("tab", name="Fertigkeiten").click()
         page.screenshot(path=f"{SHOTS}/02-charakterbogen.png")
         page.get_by_role("tab", name="Werte").click()
@@ -96,6 +113,14 @@ def run():
         page.get_by_role("tab", name=re.compile("Kael")).click()
         expect(page.get_by_test_id("item-row").filter(has_text="Kletterhaken")).to_have_count(1)
         ok("4. Gegenstand hinzugefügt und an Kael übergeben")
+        # Aus dem Katalog: Heiltrank für die Gruppe
+        page.get_by_role("tab", name=re.compile("Gruppe")).click()
+        page.get_by_test_id("catalog-party").click()
+        page.get_by_test_id("catalog-search").fill("Großer Heiltrank")
+        page.get_by_test_id("catalog-entry").first.click()
+        page.get_by_test_id("catalog-add").click()
+        expect(page.get_by_test_id("inventory-party").get_by_test_id("item-row").filter(has_text="Großer Heiltrank")).to_have_count(1)
+        ok("   Gegenstand aus dem Katalog hinzugefügt (Großer Heiltrank)")
 
         # 5. Gold verwalten
         page.get_by_role("tab", name=re.compile("Gruppe")).click()
@@ -127,37 +152,37 @@ def run():
         page.screenshot(path=f"{SHOTS}/05-wuerfel.png")
         ok(f"6. Würfelwurf 1W20+2W6 = {total}, protokolliert")
 
-        # 7. + 8. Kampf starten, Gegner platzieren und bewegen
+        # 7. + 8. Kampf: eigene Zusammenstellung, aufstellen, Initiative, ziehen
         page.goto(URL + "#/kampf")
         page.get_by_test_id("combat-new").click()
+        page.get_by_role("tab", name="Eigene Zusammenstellung").click()
+        page.get_by_role("button", name="Waldlichtung", exact=True).click()
+        page.locator('[data-testid=arena][data-id="wald-2"]').click()
         page.get_by_label("Anzahl Goblin erhöhen").click()
         page.get_by_label("Anzahl Goblin erhöhen").click()
         page.get_by_test_id("combat-create").click()
-        expect(page.get_by_test_id("unplaced-unit")).to_have_count(4)
-        # einen Goblin manuell platzieren
-        page.get_by_test_id("unplaced-unit").filter(has_text="Goblin 1").click()
-        board = page.locator("[role=application]").first
-        bb = board.bounding_box()
-        page.mouse.click(bb["x"] + bb["width"] * 0.6, bb["y"] + bb["height"] * 0.5)
-        tok = page.locator('[data-testid=unit-token][data-name="Goblin 1"]')
-        expect(tok).to_have_count(1)
-        x0 = int(tok.get_attribute("data-x"))
-        page.get_by_role("button", name="Automatisch aufstellen").click()
         expect(page.get_by_test_id("unit-token")).to_have_count(4)
+        expect(page.get_by_test_id("terrain-legend")).to_contain_text("Baum")
+        page.get_by_label("Gegner ziehen automatisch").uncheck()
         page.get_by_test_id("roll-initiative").click()
         page.get_by_test_id("combat-start").click()
         expect(page.get_by_test_id("combat-round")).to_have_text("1")
         first = page.get_by_test_id("active-unit").inner_text()
-        # Goblin bewegen: antippen, dann zwei Felder weiter rechts
-        tb = tok.bounding_box()
-        cell = tb["width"] / 0.76 * 0.86  # Tokenradius 0.38*CELL (+Rand) → Zellgröße schätzen
-        page.mouse.click(tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2)
-        free = page.get_by_label("Freie Bewegung")
-        free.check()
-        page.mouse.click(tb["x"] + tb["width"] / 2 - cell * 2, tb["y"] + tb["height"] / 2)
-        expect(tok).not_to_have_attribute("data-x", str(x0))
-        x1 = int(tok.get_attribute("data-x"))
-        # Schaden am Gegner
+        tok = page.locator(f'[data-testid=unit-token][data-name="{first}"]')
+        x0, y0 = int(tok.get_attribute("data-x")), int(tok.get_attribute("data-y"))
+        # aktive Figur per Ziehen bewegen (auf ein erreichbares Feld)
+        page.locator('[data-testid=unit-row][data-name="%s"] button' % first).first.click()
+        reach = page.get_by_test_id("reachable")
+        expect(reach.first).to_be_visible()
+        tb = tok.bounding_box(); rb = reach.first.bounding_box()
+        page.mouse.move(tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(rb["x"] + rb["width"] / 2, rb["y"] + rb["height"] / 2, steps=8)
+        page.mouse.up()
+        expect(tok).not_to_have_attribute("data-x", "-1")
+        moved = (int(tok.get_attribute("data-x")), int(tok.get_attribute("data-y"))) != (x0, y0)
+        assert moved, "Figur wurde nicht gezogen"
+        # Schaden am Gegner (manuell)
         grow = page.locator('[data-testid=unit-row][data-name="Goblin 1"]')
         grow.get_by_test_id("unit-amount").fill("3")
         grow.get_by_test_id("unit-damage").click()
@@ -165,7 +190,7 @@ def run():
         page.get_by_test_id("next-turn").click()
         assert page.get_by_test_id("active-unit").inner_text() != first
         page.screenshot(path=f"{SHOTS}/06-kampf.png")
-        ok(f"7./8. Kampf gestartet, Goblin platziert und bewegt (Feld {x0} → {x1}), Schaden, Zugwechsel")
+        ok(f"7./8. Kampf in Arena „Waldlichtung“ angelegt, Initiative, {first} per Ziehen bewegt, Schaden, Zugwechsel")
         # Spieler-TP im Kampf wirken auf Charakterbogen
         krow = page.locator('[data-testid=unit-row][data-name="Kael"]')
         krow.get_by_test_id("unit-amount").fill("2")
@@ -174,7 +199,48 @@ def run():
         expect(page.get_by_test_id("hp-Kael")).to_contain_text(f"{maxhp - 2} / {maxhp}")
         ok("   Kampfschaden am Helden ist im Charakterbogen angekommen")
         page.goto(URL + "#/kampf")
-        page.get_by_role("button", name="Beenden").click()
+        page.get_by_test_id("combat-end").click()
+        page.get_by_test_id("end-no-journal").click()
+
+        # Schnellstart einer fertigen Begegnung + Aktionsleiste
+        page.get_by_test_id("combat-new").click()
+        page.locator('[data-testid=encounter][data-id="goblin-wald"]').click()
+        page.get_by_test_id("combat-quickstart").click()
+        expect(page.get_by_test_id("combat-round")).to_be_visible()
+        expect(page.get_by_test_id("action-panel")).to_be_visible()
+        # bis ein Held am Zug ist (Gegner ziehen automatisch)
+        for _ in range(6):
+            if page.get_by_test_id("active-unit").inner_text() in ("Kael", "Lyra"): break
+            page.get_by_test_id("next-turn").click()
+        hero = page.get_by_test_id("active-unit").inner_text()
+        page.locator('[data-testid=unit-row][data-name="%s"] button' % hero).first.click()
+        target = page.get_by_test_id("target-select")
+        expect(target).not_to_have_value("")
+        log_before = page.get_by_test_id("combat-log").locator("li").count()
+        if hero == "Kael":
+            page.get_by_test_id("hero-attack").first.click()
+        else:
+            page.get_by_test_id("hero-spell").filter(has_text="Feuerpfeil").click()
+        expect(page.get_by_test_id("action-result")).to_contain_text(re.compile("trifft|verfehlt"))
+        res_txt = page.get_by_test_id("action-result").inner_text()
+        assert page.get_by_test_id("combat-log").locator("li").count() > log_before
+        page.screenshot(path=f"{SHOTS}/06b-kampf-aktion.png")
+        ok(f"   Schnellstart „Goblin-Hinterhalt“; {hero} greift über die Aktionsleiste an: {res_txt[:80]}")
+        # Gegnerzug automatisch
+        page.get_by_label("Gegner ziehen automatisch").check()
+        n_log = page.get_by_test_id("combat-log").locator("li").count()
+        page.get_by_test_id("next-turn").click()
+        page.wait_for_timeout(200)
+        assert page.get_by_test_id("combat-log").locator("li").count() > n_log
+        page.get_by_test_id("combat-probe").click()
+        expect(page.get_by_test_id("probe-intents")).to_be_visible()
+        page.get_by_role("button", name=re.compile("Klettern")).click()
+        page.get_by_test_id("probe-dc").fill("12")
+        page.get_by_test_id("probe-roll").click()
+        expect(page.get_by_test_id("probe-result")).to_contain_text(re.compile("geschafft"))
+        page.keyboard.press("Escape")
+        ok("   Gegnerzüge laufen automatisch; Proben-Assistent würfelt Athletik gegen SG 12")
+        page.get_by_test_id("combat-end").click()
         page.get_by_test_id("end-no-journal").click()
 
         # 9. Quest erstellen und abschließen
@@ -357,6 +423,19 @@ def run():
         page.get_by_role("tab", name="Aussehen & Ausrüstung").click()
         page.screenshot(path=f"{SHOTS}/15-aussehen-beschaedigt.png")
         ok(f"15. Ausrüstung: Schild ab (RK {ac0}→{ac0-2}), Rüstung beschädigt, Schild an (RK {ac0-1}), Figur ändert sich, bleibt nach Neustart")
+
+        # Held in der Übersicht löschen (mit Bestätigung)
+        create_hero("Wegwerf", "Test", "Kämpfer", ["athletik", "wahrnehmung"])
+        page.goto(URL)
+        expect(page.get_by_test_id("character-card")).to_have_count(3)
+        card = page.get_by_test_id("character-card").filter(has_text="Wegwerf")
+        card.get_by_test_id("delete-hero").click()
+        page.get_by_role("button", name="Abbrechen").click()
+        expect(page.get_by_test_id("character-card")).to_have_count(3)
+        card.get_by_test_id("delete-hero").click()
+        page.get_by_test_id("delete-hero-confirm").click()
+        expect(page.get_by_test_id("character-card")).to_have_count(2)
+        ok("   Held in der Übersicht gelöscht – erst nach Bestätigung")
 
         # Screenshots weiterer Ansichten (Desktop)
         page.get_by_test_id("dm-toggle").first.click()

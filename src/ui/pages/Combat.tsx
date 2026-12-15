@@ -1,26 +1,28 @@
-import { useMemo, useRef, useState } from 'react';
-import { Swords, Plus, Minus, Play, SkipForward, Trash2, Dices, Flag, Shield, Footprints, Heart, Square, Hand, MousePointer2, BookOpen, Skull, RotateCcw, Users } from 'lucide-react';
-import type { Combat, CombatUnit, EnemyTemplate, UnitSide } from '../../core/types';
-import { gridDistanceMeters, initiative as charInit, SQUARE_METERS, formatMeters, hpState, CONDITIONS, fmtMod } from '../../core/rules';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Swords, Plus, Minus, Play, SkipForward, Trash2, Dices, Flag, Shield, Footprints, Heart, Square, Hand, MousePointer2, BookOpen, Skull, RotateCcw, Users, Zap, Trophy } from 'lucide-react';
+import type { Combat, CombatUnit, UnitSide } from '../../core/types';
+import { SQUARE_METERS, formatMeters, hpState, CONDITIONS } from '../../core/rules';
 import { useCampaign, useUpdate, useToast, useDm } from '../../state/store';
-import { changeHp, rollAndLog } from '../../state/actions';
 import { uid } from '../../core/id';
-import { Badge, Card, ConfirmButton, EmptyState, Field, HpBar, Modal, NumberInput, PageHeader, cn } from '../components';
+import { Badge, Card, ConfirmButton, EmptyState, Field, HpBar, Modal, NumberInput, PageHeader, Tabs, cn } from '../components';
 import { PanZoom, type PanZoomHandle } from '../maps/PanZoom';
-import { effectiveStats } from '../../core/equipment';
 import { figureUrl } from '../figure';
+import { ARENAS, ARENA_BY_ID, ARENA_THEMES, TERRAIN, type Terrain } from '../../core/arenas';
+import { ENCOUNTERS, allEnemyTemplates, createCombat, isBlocked } from '../../core/encounters';
+import { advanceTurn, autoEnemyTurn, changeUnitHp, isHostile, nearestFoe, reachableCells, rollInitiativeAll, startCombatNow, turnOrder, unitStats } from '../../state/combat';
+import { ArenaPreview, TerrainLayer, TerrainLegend } from '../combat/terrain';
+import { ActionPanel } from '../combat/ActionPanel';
+import { useStore } from '../../state/store';
 
 const CELL = 50;
 const ENEMY_COLORS = ['#c2412f', '#b5562a', '#9a3b5a', '#7d2b1f', '#a3473a'];
 const PLAYER_COLORS = ['#c99a45', '#6475d6', '#5f9440', '#8ea2f0'];
+const AUTO_KEY = 'eldoria-auto-enemies';
 
 /** Lebenspunkte einer Einheit – bei Spielern immer aus dem Charakterbogen (eine Quelle der Wahrheit). */
 function useUnitHp() {
   const c = useCampaign();
-  return (u: CombatUnit) => {
-    const ch = u.characterId ? c.characters.find((x) => x.id === u.characterId) : undefined;
-    return ch ? { hp: ch.hp, maxHp: ch.maxHp, temp: ch.tempHp, conditions: ch.conditions, ac: effectiveStats(ch).ac, speed: effectiveStats(ch).speed, ch } : { hp: u.hp, maxHp: u.maxHp, temp: 0, conditions: u.conditions, ac: u.ac, speed: u.speed, ch: undefined };
-  };
+  return (u: CombatUnit) => unitStats(c, u);
 }
 
 /** Kürzel für Spielfiguren: „Goblin 2“ → „G2“, „Kael Sturmwind“ → „KS“. */
@@ -30,9 +32,10 @@ export function tokenLabel(name: string) {
   return (words.map((w) => w[0]).join('').slice(0, num ? 1 : 2) + num).toUpperCase();
 }
 
-export function turnOrder(cb: Combat): CombatUnit[] {
-  return [...cb.units].filter((u) => u.initiative !== null).sort((a, b) => (b.initiative! - a.initiative!) || (a.side === 'player' ? -1 : 1) || a.name.localeCompare(b.name));
-}
+export { turnOrder };
+
+function readAuto() { try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch { return true; } }
+function writeAuto(v: boolean) { try { localStorage.setItem(AUTO_KEY, v ? '1' : '0'); } catch { /* egal */ } }
 
 export function CombatPage() {
   const c = useCampaign();
@@ -41,7 +44,7 @@ export function CombatPage() {
     return (
       <div>
         <PageHeader title="Kampf" subtitle="Rundenbasierte Kämpfe auf einem quadratischen Raster (1 Feld = 1,5 m)." />
-        <EmptyState icon={<Swords size={36} />} title="Kein laufender Kampf" text="Starte einen Kampf, wähle die Gegner aus und würfelt Initiative. Lebenspunkte der Helden werden direkt mit den Charakterbögen abgeglichen." action={<button className="btn-primary" onClick={() => setSetup(true)} data-testid="combat-new"><Swords size={18} /> Kampf vorbereiten</button>} />
+        <EmptyState icon={<Swords size={36} />} title="Kein laufender Kampf" text="Wähle eine fertige Begegnung oder stelle Arena und Gegner selbst zusammen. Mit „Schnellstart“ wird sofort aufgestellt, Initiative gewürfelt und losgekämpft." action={<button className="btn-primary" onClick={() => setSetup(true)} data-testid="combat-new"><Swords size={18} /> Kampf vorbereiten</button>} />
         <HowTo />
         {setup && <CombatSetup onClose={() => setSetup(false)} />}
       </div>
@@ -54,11 +57,11 @@ function HowTo() {
   return (
     <Card title="So läuft ein Kampf ab" className="mt-6">
       <ol className="list-decimal space-y-1.5 pl-5 text-sm text-parchment-200/80">
-        <li><b>Vorbereiten:</b> Helden und Gegner auswählen.</li>
-        <li><b>Aufstellen:</b> Einheit in der Liste antippen, dann ein Feld auf dem Raster.</li>
-        <li><b>Initiative:</b> „Initiative würfeln“ – die Reihenfolge ergibt sich automatisch.</li>
-        <li><b>Züge:</b> Die aktive Einheit leuchtet gold. Bewegen: Einheit antippen, dann Zielfeld. Grüne Felder = erreichbar.</li>
-        <li><b>Angreifen:</b> Würfeln im Charakterbogen oder Würfelbereich; Schaden hier bei der Einheit abziehen.</li>
+        <li><b>Vorbereiten:</b> fertige Begegnung oder eigene Arena (über 40 Schauplätze) mit Gegnern wählen.</li>
+        <li><b>Schnellstart:</b> Helden links, Gegner rechts aufgestellt, Initiative gewürfelt – los geht’s.</li>
+        <li><b>Bewegen:</b> Figur ziehen oder antippen und Zielfeld wählen. Grüne Felder = in diesem Zug erreichbar (Hindernisse werden umgangen).</li>
+        <li><b>Angreifen:</b> Ziel antippen, dann in der Aktionsleiste Waffe oder Zauber wählen. Bonus, Würfel, RK und Schaden rechnet die App.</li>
+        <li><b>Gegner:</b> ziehen auf Wunsch automatisch (nächsten Helden suchen, heranrücken, angreifen) – oder per Knopf einzeln.</li>
         <li><b>„Nächster Zug“</b> – nach der letzten Einheit beginnt eine neue Runde.</li>
       </ol>
     </Card>
@@ -68,60 +71,90 @@ function HowTo() {
 function CombatSetup({ onClose }: { onClose: () => void }) {
   const c = useCampaign();
   const update = useUpdate();
-  const [name, setName] = useState('Kampf');
+  const toast = useToast();
+  const [tab, setTab] = useState<'begegnung' | 'eigen'>('begegnung');
+  const [encId, setEncId] = useState(ENCOUNTERS[0].id);
+  const [name, setName] = useState('');
+  const [theme, setTheme] = useState(ARENA_THEMES[0]);
+  const [arenaId, setArenaId] = useState(ARENAS[0].id);
   const [players, setPlayers] = useState<string[]>(c.characters.map((ch) => ch.id));
   const [counts, setCounts] = useState<Record<string, number>>({});
-  const [size, setSize] = useState<[number, number]>([16, 12]);
-  const start = () => {
-    const units: CombatUnit[] = [];
-    players.forEach((pid, i) => {
-      const ch = c.characters.find((x) => x.id === pid)!;
-      units.push({ id: uid(), name: ch.name, side: 'player', characterId: ch.id, hp: ch.hp, maxHp: ch.maxHp, ac: ch.ac, speed: ch.speed, initiative: null, x: null, y: null, conditions: [], movedThisTurn: 0, color: PLAYER_COLORS[i % PLAYER_COLORS.length] });
-    });
-    let e = 0;
-    c.enemies.forEach((t) => {
-      const n = counts[t.id] ?? 0;
-      for (let i = 1; i <= n; i++) units.push(enemyFromTemplate(t, n > 1 ? `${t.name} ${i}` : t.name, e++));
-    });
-    update((d) => {
-      d.combat = { id: uid(), name: name.trim() || 'Kampf', cols: size[0], rows: size[1], units, round: 0, turnIndex: 0, started: false, obstacles: [], log: [] };
-    });
+  const templates = allEnemyTemplates(c);
+  const enc = ENCOUNTERS.find((e) => e.id === encId)!;
+  const arena = ARENA_BY_ID[tab === 'begegnung' ? enc.arena : arenaId];
+  const enemies = tab === 'begegnung' ? enc.enemies : Object.entries(counts).filter(([, n]) => n > 0).map(([n, count]) => ({ name: n, count }));
+  const total = players.length + enemies.reduce((a, b) => a + b.count, 0);
+
+  const create = (quick: boolean) => {
+    const cb = createCombat(c, { name: name.trim() || (tab === 'begegnung' ? enc.name : arena.name), arena: arena.id, enemies, heroes: players });
+    update((d) => { d.combat = cb; });
+    if (quick) {
+      rollInitiativeAll(false);
+      const err = startCombatNow();
+      if (err) toast(err, 'warn');
+      else {
+        const first = turnOrder(useStore.getState().campaign.combat!)[0];
+        if (first?.side === 'enemy' && readAuto()) { autoEnemyTurn(first.id); advanceTurn(true); }
+      }
+    }
     onClose();
   };
+
   return (
-    <Modal open onClose={onClose} title="Kampf vorbereiten" wide footer={<><button className="btn-ghost" onClick={onClose}>Abbrechen</button><button className="btn-primary" onClick={start} disabled={players.length + Object.values(counts).reduce((a, b) => a + b, 0) === 0} data-testid="combat-create"><Swords size={16} /> Kampf anlegen</button></>}>
+    <Modal open onClose={onClose} title="Kampf vorbereiten" wide footer={<><button className="btn-ghost" onClick={onClose}>Abbrechen</button><button className="btn-secondary" onClick={() => create(false)} disabled={total === 0} data-testid="combat-create"><Swords size={16} /> Nur aufstellen</button><button className="btn-primary" onClick={() => create(true)} disabled={players.length === 0 || enemies.length === 0} data-testid="combat-quickstart"><Zap size={16} /> Schnellstart</button></>}>
       <div className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Bezeichnung"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <Field label="Kampffeld">
-            <select className="input" value={size.join('x')} onChange={(e) => setSize(e.target.value.split('x').map(Number) as [number, number])}>
-              <option value="10x8">Klein – 10 × 8 Felder</option><option value="16x12">Mittel – 16 × 12 Felder</option><option value="24x16">Groß – 24 × 16 Felder</option>
-            </select>
-          </Field>
-        </div>
-        <Field group label="Helden">
-          {c.characters.length === 0 ? <p className="text-sm text-parchment-200/50">Noch keine Helden angelegt.</p> : (
-            <div className="flex flex-wrap gap-2">{c.characters.map((ch) => <button key={ch.id} type="button" className={cn('btn-secondary', players.includes(ch.id) && '!border-gold-400 text-gold-300')} onClick={() => setPlayers(players.includes(ch.id) ? players.filter((x) => x !== ch.id) : [...players, ch.id])}>{ch.name}</button>)}</div>
-          )}
-        </Field>
-        <Field group label="Gegner (aus den Gegnervorlagen)">
-          <div className="space-y-2">
-            {c.enemies.map((t) => (
-              <div key={t.id} className="flex items-center gap-3 rounded-xl border border-gold-700/20 px-3 py-2">
-                <div className="min-w-0 flex-1"><div className="font-medium">{t.name}</div><div className="text-xs text-parchment-200/55">TP {t.maxHp} · RK {t.ac} · {formatMeters(t.speed)}</div></div>
-                <NumberInput value={counts[t.id] ?? 0} min={0} max={20} compact onChange={(v) => setCounts({ ...counts, [t.id]: v })} ariaLabel={`Anzahl ${t.name}`} />
-              </div>
+        <Tabs tabs={[{ id: 'begegnung', label: 'Fertige Begegnung' }, { id: 'eigen', label: 'Eigene Zusammenstellung' }]} value={tab} onChange={setTab} />
+        {tab === 'begegnung' ? (
+          <div className="grid gap-2 sm:grid-cols-2" data-testid="encounter-list">
+            {ENCOUNTERS.map((e) => (
+              <button key={e.id} className={cn('flex gap-3 rounded-xl border p-2 text-left transition', encId === e.id ? 'border-gold-400 bg-gold-500/10' : 'border-gold-700/20 hover:border-gold-600/50')} onClick={() => setEncId(e.id)} data-testid="encounter" data-id={e.id}>
+                <ArenaPreview a={ARENA_BY_ID[e.arena]} className="h-14 w-20 shrink-0 rounded-md" />
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5 font-medium">{e.name} <Badge tone={e.difficulty === 'leicht' ? 'green' : e.difficulty === 'mittel' ? 'gold' : 'red'}>{e.difficulty}</Badge></span>
+                  <span className="block text-xs text-parchment-200/60">{e.enemies.map((x) => `${x.count}× ${x.name}`).join(', ')} · {ARENA_BY_ID[e.arena].name}</span>
+                  <span className="block text-xs text-parchment-200/45">{e.description}</span>
+                </span>
+              </button>
             ))}
           </div>
-        </Field>
-        <p className="text-xs text-parchment-200/50">Weitere Gegnervorlagen kannst du in der Spielleiteransicht anlegen. Während des Kampfes lassen sich jederzeit Gegner hinzufügen.</p>
+        ) : (
+          <>
+            <Field group label="Schauplatz">
+              <div className="mb-2 flex flex-wrap gap-1.5">{ARENA_THEMES.map((t) => <button key={t} className={cn('chip', theme === t ? 'border-gold-400 bg-gold-500/15 text-gold-300' : 'border-gold-700/25 text-parchment-200/70')} onClick={() => { setTheme(t); setArenaId(ARENAS.find((a) => a.theme === t)!.id); }}>{t}</button>)}</div>
+              <div className="grid grid-cols-3 gap-2" data-testid="arena-list">
+                {ARENAS.filter((a) => a.theme === theme).map((a) => (
+                  <button key={a.id} className={cn('rounded-xl border p-1.5 text-left text-xs transition', arenaId === a.id ? 'border-gold-400 bg-gold-500/10' : 'border-gold-700/20 hover:border-gold-600/50')} onClick={() => setArenaId(a.id)} data-testid="arena" data-id={a.id}>
+                    <ArenaPreview a={a} className="w-full rounded-md" />
+                    <div className="mt-1 truncate font-medium">{a.name}</div>
+                    <div className="text-parchment-200/50">{a.cols} × {a.rows} Felder</div>
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-xs text-parchment-200/55">{arena.description}</p>
+            </Field>
+            <Field group label="Gegner">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {templates.map((t) => (
+                  <div key={t.name} className="flex items-center gap-3 rounded-xl border border-gold-700/20 px-3 py-2">
+                    <div className="min-w-0 flex-1"><div className="truncate font-medium">{t.name}</div><div className="text-xs text-parchment-200/55">TP {t.maxHp} · RK {t.ac} · {formatMeters(t.speed)}</div></div>
+                    <NumberInput value={counts[t.name] ?? 0} min={0} max={12} compact onChange={(v) => setCounts({ ...counts, [t.name]: v })} ariaLabel={`Anzahl ${t.name}`} />
+                  </div>
+                ))}
+              </div>
+            </Field>
+          </>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field group label="Helden">
+            {c.characters.length === 0 ? <p className="text-sm text-parchment-200/50">Noch keine Helden angelegt.</p> : (
+              <div className="flex flex-wrap gap-2">{c.characters.map((ch) => <button key={ch.id} type="button" className={cn('btn-secondary !min-h-[38px]', players.includes(ch.id) && '!border-gold-400 text-gold-300')} onClick={() => setPlayers(players.includes(ch.id) ? players.filter((x) => x !== ch.id) : [...players, ch.id])} aria-pressed={players.includes(ch.id)}>{ch.name}</button>)}</div>
+            )}
+          </Field>
+          <Field label="Bezeichnung (optional)"><input className="input" value={name} placeholder={tab === 'begegnung' ? enc.name : arena.name} onChange={(e) => setName(e.target.value)} /></Field>
+        </div>
       </div>
     </Modal>
   );
-}
-
-function enemyFromTemplate(t: EnemyTemplate, name: string, idx: number): CombatUnit {
-  return { id: uid(), name, side: 'enemy', hp: t.maxHp, maxHp: t.maxHp, ac: t.ac, speed: t.speed, initiative: null, x: null, y: null, conditions: [], movedThisTurn: 0, color: ENEMY_COLORS[idx % ENEMY_COLORS.length], initBonus: t.initiativeBonus };
 }
 
 type Tool = 'move' | 'obstacle' | 'pan';
@@ -135,103 +168,124 @@ function CombatBoard() {
   const cb = c.combat!;
   const pz = useRef<PanZoomHandle>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('move');
+  const [terrain, setTerrain] = useState<Terrain>('fels');
   const [freeMove, setFreeMove] = useState(false);
+  const [auto, setAuto] = useState(readAuto);
   const [addOpen, setAddOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
 
   const order = turnOrder(cb);
   const active = cb.started ? order[cb.turnIndex] : undefined;
   const sel = cb.units.find((u) => u.id === selected);
+  const actor = sel ?? active;
   const W = cb.cols * CELL, H = cb.rows * CELL;
   const updCombat = (fn: (cbt: Combat) => void) => update((d) => { if (d.combat) fn(d.combat); });
-  const log = (t: string) => updCombat((x) => { x.log.unshift(`R${x.round || 0}: ${t}`); if (x.log.length > 100) x.log.length = 100; });
 
-  const occupied = (x: number, y: number, except?: string) => cb.units.some((u) => u.id !== except && u.x === x && u.y === y && unitHp(u).hp > 0) || cb.obstacles.some((o) => o.x === x && o.y === y);
+  // Ziel automatisch vorschlagen: nächster Gegner der handelnden Einheit
+  useEffect(() => {
+    if (!actor) return;
+    const t = cb.units.find((u) => u.id === target);
+    if (t && t.id !== actor.id && unitHp(t).hp > 0 && isHostile(actor, t)) return;
+    setTarget(nearestFoe(c, actor)?.id ?? null);
+  }, [actor?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const occupiedByUnit = (x: number, y: number, except?: string) => cb.units.some((u) => u.id !== except && u.x === x && u.y === y && unitHp(u).hp > 0);
+  const occupied = (x: number, y: number, except?: string) => occupiedByUnit(x, y, except) || isBlocked(cb, x, y);
   const selSpeed = sel ? unitHp(sel).speed : 0;
   const remaining = sel && sel.x !== null ? (active?.id === sel.id ? Math.max(0, selSpeed - sel.movedThisTurn) : selSpeed) : 0;
 
   const reachable = useMemo(() => {
-    if (!sel || sel.x === null || sel.y === null || tool !== 'move') return new Set<string>();
-    const set = new Set<string>();
-    const r = Math.floor(remaining / SQUARE_METERS + 1e-9);
-    for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
-      const x = sel.x + dx, y = sel.y! + dy;
-      if (x >= 0 && y >= 0 && x < cb.cols && y < cb.rows && (dx || dy)) set.add(`${x},${y}`);
+    if (!sel || sel.x === null || tool !== 'move') return new Map<string, number>();
+    return reachableCells(cb, c, sel, remaining);
+  }, [sel, remaining, tool, cb, c]);
+
+  /** Einheit auf ein Feld setzen – mit allen Regeln (belegt, Hindernis, Reichweite). */
+  const moveUnit = (u: CombatUnit, cx: number, cy: number): boolean => {
+    if (cx < 0 || cy < 0 || cx >= cb.cols || cy >= cb.rows) return false;
+    if (u.x === cx && u.y === cy) return false;
+    if (isBlocked(cb, cx, cy)) { toast('Dort steht ein Hindernis.', 'warn'); return false; }
+    if (occupiedByUnit(cx, cy, u.id)) { toast('Dieses Feld ist belegt.', 'warn'); return false; }
+    if (u.x === null || u.y === null) {
+      updCombat((x) => { const y = x.units.find((z) => z.id === u.id)!; y.x = cx; y.y = cy; });
+      return true;
     }
-    return set;
-  }, [sel, remaining, tool, cb.cols, cb.rows]);
+    const isActive = active?.id === u.id;
+    if (isActive && !freeMove) {
+      const left = Math.max(0, unitHp(u).speed - u.movedThisTurn);
+      const steps = reachableCells(cb, c, u, left).get(`${cx},${cy}`);
+      if (steps === undefined) { toast(`Zu weit oder kein freier Weg – noch ${formatMeters(left)} Bewegung übrig. (Für Korrekturen „Freie Bewegung“ aktivieren.)`, 'warn'); return false; }
+      updCombat((x) => { const y = x.units.find((z) => z.id === u.id)!; y.x = cx; y.y = cy; y.movedThisTurn += steps * SQUARE_METERS; });
+      return true;
+    }
+    updCombat((x) => { const y = x.units.find((z) => z.id === u.id)!; y.x = cx; y.y = cy; });
+    return true;
+  };
 
   const onTap = (pt: { x: number; y: number }) => {
     const cx = Math.floor(pt.x / CELL), cy = Math.floor(pt.y / CELL);
     if (cx < 0 || cy < 0 || cx >= cb.cols || cy >= cb.rows) return;
     if (tool === 'obstacle') {
       if (cb.units.some((u) => u.x === cx && u.y === cy)) return;
-      updCombat((x) => { const i = x.obstacles.findIndex((o) => o.x === cx && o.y === cy); if (i >= 0) x.obstacles.splice(i, 1); else x.obstacles.push({ x: cx, y: cy }); });
+      updCombat((x) => { const i = x.obstacles.findIndex((o) => o.x === cx && o.y === cy); if (i >= 0) x.obstacles.splice(i, 1); else x.obstacles.push({ x: cx, y: cy, t: terrain }); });
       return;
     }
     const unitThere = cb.units.find((u) => u.x === cx && u.y === cy);
-    if (unitThere) { setSelected(unitThere.id === selected ? null : unitThere.id); return; }
+    if (unitThere) return tapUnit(unitThere);
     if (!sel || tool !== 'move') { setSelected(null); return; }
-    if (occupied(cx, cy, sel.id)) return toast('Dieses Feld ist belegt.', 'warn');
-    if (sel.x === null || sel.y === null) {
-      updCombat((x) => { const u = x.units.find((y) => y.id === sel.id)!; u.x = cx; u.y = cy; });
-      // nächste noch nicht aufgestellte Einheit direkt auswählen
-      setSelected(cb.units.find((u) => u.x === null && u.id !== sel.id)?.id ?? null);
-      return;
-    }
-    const dist = gridDistanceMeters(sel.x, sel.y, cx, cy);
-    const isActive = active?.id === sel.id;
-    if (isActive && dist > remaining + 1e-9 && !freeMove) {
-      toast(`Zu weit: ${formatMeters(dist)} – noch ${formatMeters(remaining)} Bewegung übrig. (Für Korrekturen „Freie Bewegung“ aktivieren.)`, 'warn');
-      return;
-    }
-    updCombat((x) => { const u = x.units.find((y) => y.id === sel.id)!; u.x = cx; u.y = cy; if (isActive && !freeMove) u.movedThisTurn += dist; });
+    const wasUnplaced = sel.x === null;
+    if (moveUnit(sel, cx, cy) && wasUnplaced) setSelected(cb.units.find((u) => u.x === null && u.id !== sel.id)?.id ?? null);
+  };
+
+  /** Im laufenden Kampf macht ein Tipp auf eine andere Einheit sie zum Ziel; sonst wird ausgewählt. */
+  const tapUnit = (u: CombatUnit) => {
+    if (cb.started && actor && u.id !== actor.id) { setTarget(u.id); return; }
+    setSelected(u.id === selected ? null : u.id);
+  };
+
+  // Figuren ziehen (Maus und Finger)
+  const startDrag = (e: React.PointerEvent, u: CombatUnit) => {
+    if (tool !== 'move') return;
+    e.stopPropagation();
+    const p0 = pz.current!.toSvg(e.clientX, e.clientY);
+    let moved = false;
+    let last = { x: p0.x, y: p0.y };
+    const onMove = (ev: PointerEvent) => {
+      const p = pz.current!.toSvg(ev.clientX, ev.clientY);
+      if (!moved && Math.hypot(p.x - p0.x, p.y - p0.y) < CELL * 0.25) return;
+      if (!moved) { moved = true; setSelected(u.id); }
+      last = p;
+      setDrag({ id: u.id, x: p.x, y: p.y });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setDrag(null);
+      if (!moved) { tapUnit(u); return; }
+      moveUnit(u, Math.floor(last.x / CELL), Math.floor(last.y / CELL));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const rollInitiative = (onlyMissing: boolean) => {
-    const results: string[] = [];
-    const inits: Record<string, number> = {};
-    cb.units.forEach((u) => {
-      if (onlyMissing && u.initiative !== null) return;
-      const ch = u.characterId ? c.characters.find((x) => x.id === u.characterId) : undefined;
-      const bonus = ch ? charInit(ch) : (u.initBonus ?? 0);
-      const r = rollAndLog(`W20${bonus ? fmtMod(bonus) : ''}`, { label: 'Initiative', roller: u.name });
-      inits[u.id] = r.total;
-      results.push(`${u.name} ${r.total}`);
-    });
-    updCombat((x) => x.units.forEach((u) => { if (inits[u.id] !== undefined) u.initiative = inits[u.id]; }));
-    if (results.length) toast(`Initiative: ${results.join(', ')}`, 'success');
+    const res = rollInitiativeAll(onlyMissing);
+    if (res.length) toast(`Initiative: ${res.join(', ')}`, 'success');
   };
 
   const startCombat = () => {
-    if (cb.units.some((u) => u.initiative === null)) return toast('Bitte zuerst für alle Einheiten Initiative festlegen.', 'warn');
-    updCombat((x) => { x.started = true; x.round = 1; x.turnIndex = 0; x.units.forEach((u) => (u.movedThisTurn = 0)); });
-    log(`Kampf beginnt. ${order[0]?.name} ist am Zug.`);
+    const err = startCombatNow();
+    if (err) return toast(err, 'warn');
+    const first = turnOrder(useStore.getState().campaign.combat!)[0];
+    setSelected(first?.id ?? null);
+    if (first?.side === 'enemy' && auto) { autoEnemyTurn(first.id); setSelected(advanceTurn(true) ?? null); }
   };
 
-  const nextTurn = () => {
-    const ord = turnOrder(cb);
-    if (!ord.length) return;
-    let idx = cb.turnIndex, round = cb.round;
-    for (let i = 0; i < ord.length; i++) {
-      idx++;
-      if (idx >= ord.length) { idx = 0; round++; }
-      const u = ord[idx];
-      if (u.side === 'player' || unitHp(u).hp > 0) break; // besiegte Gegner überspringen
-    }
-    const nextId = ord[idx].id;
-    updCombat((x) => { x.turnIndex = idx; x.round = round; const u = x.units.find((y) => y.id === nextId); if (u) u.movedThisTurn = 0; });
-    setSelected(nextId);
-    log(`${ord[idx].name} ist am Zug${round !== cb.round ? ` – Runde ${round}` : ''}.`);
-  };
-
-  const unitDamage = (u: CombatUnit, delta: number) => {
-    if (u.characterId) changeHp(u.characterId, delta);
-    else updCombat((x) => { const y = x.units.find((z) => z.id === u.id); if (y) y.hp = Math.max(0, Math.min(y.maxHp, y.hp + delta)); });
-    const after = Math.max(0, Math.min(unitHp(u).maxHp, unitHp(u).hp + delta));
-    if (delta < 0 && after === 0) log(`${u.name} ${u.side === 'enemy' ? 'ist besiegt' : 'geht zu Boden'}!`);
-  };
+  const nextTurn = () => setSelected(advanceTurn(auto) ?? null);
 
   const removeUnit = (id: string) => {
     const ordBefore = turnOrder(cb);
@@ -243,10 +297,13 @@ function CombatBoard() {
       x.turnIndex = Math.max(0, ni);
     });
     if (selected === id) setSelected(null);
+    if (target === id) setTarget(null);
   };
 
   const enemiesLeft = cb.units.filter((u) => u.side === 'enemy' && unitHp(u).hp > 0).length;
+  const heroesLeft = cb.units.filter((u) => u.side !== 'enemy' && unitHp(u).hp > 0).length;
   const unplaced = cb.units.filter((u) => u.x === null);
+  const ground = cb.ground ?? '#1d1813';
 
   return (
     <div>
@@ -255,7 +312,7 @@ function CombatBoard() {
           <h1 className="page-title">{cb.name}</h1>
           <div className="text-sm text-parchment-200/60">{cb.started ? <>Runde <b className="text-gold-300" data-testid="combat-round">{cb.round}</b> · am Zug: <b className="text-gold-300" data-testid="active-unit">{active?.name}</b></> : 'Vorbereitung – Einheiten aufstellen und Initiative festlegen'} · {enemiesLeft} Gegner aktiv</div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!cb.started ? (
             <>
               <button className="btn-secondary" onClick={() => rollInitiative(true)} data-testid="roll-initiative"><Dices size={16} /> Initiative würfeln</button>
@@ -265,44 +322,61 @@ function CombatBoard() {
             <button className="btn-primary !min-h-[48px] !px-5" onClick={nextTurn} data-testid="next-turn"><SkipForward size={18} /> Nächster Zug</button>
           )}
           <button className="btn-secondary" onClick={() => setAddOpen(true)} data-testid="add-unit"><Plus size={16} /> Einheit</button>
-          <button className="btn-danger" onClick={() => setEndOpen(true)}><Flag size={16} /> Beenden</button>
+          <button className="btn-danger" onClick={() => setEndOpen(true)} data-testid="combat-end"><Flag size={16} /> Beenden</button>
         </div>
       </div>
 
+      {cb.started && (enemiesLeft === 0 || heroesLeft === 0) && (
+        <div className={cn('mb-3 flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3', enemiesLeft === 0 ? 'border-moss-400/50 bg-moss-500/10' : 'border-blood-500/50 bg-blood-600/15')} data-testid="combat-over">
+          {enemiesLeft === 0 ? <Trophy className="text-moss-400" /> : <Skull className="text-blood-400" />}
+          <div className="flex-1 text-sm">{enemiesLeft === 0 ? 'Alle Gegner sind besiegt!' : 'Alle Helden sind kampfunfähig – jetzt entscheidet der Dungeon Master, was geschieht.'}</div>
+          <button className="btn-primary !min-h-[40px]" onClick={() => setEndOpen(true)}><Flag size={15} /> Kampf beenden</button>
+        </div>
+      )}
+
       <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
-        <div>
+        <div className="min-w-0">
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {([['move', 'Bewegen', MousePointer2], ['obstacle', 'Hindernis', Square], ['pan', 'Ansicht', Hand]] as [Tool, string, typeof Hand][]).map(([t, l, I]) => (
+            {([['move', 'Bewegen', MousePointer2], ['obstacle', 'Gelände', Square], ['pan', 'Ansicht', Hand]] as [Tool, string, typeof Hand][]).map(([t, l, I]) => (
               <button key={t} className={cn('btn-secondary !min-h-[40px] !px-3', tool === t && '!border-gold-400 !bg-gold-500/15 text-gold-300')} onClick={() => setTool(t)} aria-pressed={tool === t}><I size={15} /> {l}</button>
             ))}
+            {tool === 'obstacle' && (
+              <select className="input !min-h-[40px] !w-auto" value={terrain} onChange={(e) => setTerrain(e.target.value as Terrain)} aria-label="Geländeart">
+                {(Object.keys(TERRAIN) as Terrain[]).map((t) => <option key={t} value={t}>{TERRAIN[t].label}</option>)}
+              </select>
+            )}
             <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={freeMove} onChange={(e) => setFreeMove(e.target.checked)} /> Freie Bewegung</label>
+            <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={auto} onChange={(e) => { setAuto(e.target.checked); writeAuto(e.target.checked); }} data-testid="auto-enemies" /> Gegner ziehen automatisch</label>
           </div>
           {sel && (
             <div className="mb-2 rounded-xl border border-gold-600/40 bg-ink-850 px-3 py-2 text-sm">
-              <b className="text-gold-300">{sel.name}</b> ausgewählt · {sel.x === null ? 'Tippe auf ein freies Feld, um die Einheit aufzustellen.' : active?.id === sel.id ? `Noch ${formatMeters(remaining)} Bewegung (${Math.floor(remaining / SQUARE_METERS)} Felder).` : `Bewegung ${formatMeters(selSpeed)} – nicht am Zug (Verschieben = Korrektur).`}
+              <b className="text-gold-300">{sel.name}</b> ausgewählt · {sel.x === null ? 'Tippe auf ein freies Feld, um die Einheit aufzustellen.' : active?.id === sel.id ? `Noch ${formatMeters(remaining)} Bewegung (${Math.floor(remaining / SQUARE_METERS)} Felder) – Figur ziehen oder Feld antippen.` : `Bewegung ${formatMeters(selSpeed)} – nicht am Zug (Verschieben = Korrektur).`}
             </div>
           )}
           <PanZoom ref={pz} fit="contain" width={W} height={H} onTap={tool === 'pan' ? undefined : onTap} minZoomW={CELL * 4} className="h-[min(70vh,640px)] min-h-[340px] rounded-2xl border border-gold-700/30 bg-ink-950">
             {() => (
               <>
-                <rect width={W} height={H} fill="#1d1813" />
-                {Array.from({ length: cb.cols + 1 }, (_, i) => <line key={`v${i}`} x1={i * CELL} y1={0} x2={i * CELL} y2={H} stroke="#3a3128" strokeWidth={1} />)}
-                {Array.from({ length: cb.rows + 1 }, (_, i) => <line key={`h${i}`} x1={0} y1={i * CELL} x2={W} y2={i * CELL} stroke="#3a3128" strokeWidth={1} />)}
-                {[...reachable].map((k) => { const [x, y] = k.split(',').map(Number); return occupied(x, y, sel?.id) ? null : <rect key={k} x={x * CELL + 2} y={y * CELL + 2} width={CELL - 4} height={CELL - 4} rx={6} fill={active?.id === sel?.id ? 'rgba(143,191,106,0.16)' : 'rgba(201,154,69,0.08)'} />; })}
-                {cb.obstacles.map((o) => <g key={`${o.x},${o.y}`}><rect x={o.x * CELL} y={o.y * CELL} width={CELL} height={CELL} fill="#4d4135" /><path d={`M${o.x * CELL} ${o.y * CELL + CELL}L${o.x * CELL + CELL} ${o.y * CELL}`} stroke="#2c251e" strokeWidth={3} /></g>)}
+                <rect width={W} height={H} fill={ground} />
+                {Array.from({ length: cb.cols + 1 }, (_, i) => <line key={`v${i}`} x1={i * CELL} y1={0} x2={i * CELL} y2={H} stroke="#000" strokeOpacity={0.28} strokeWidth={1} />)}
+                {Array.from({ length: cb.rows + 1 }, (_, i) => <line key={`h${i}`} x1={0} y1={i * CELL} x2={W} y2={i * CELL} stroke="#000" strokeOpacity={0.28} strokeWidth={1} />)}
+                <TerrainLayer cb={cb} cell={CELL} />
+                {[...reachable.keys()].map((k) => { const [x, y] = k.split(',').map(Number); return occupied(x, y, sel?.id) ? null : <rect key={k} data-testid="reachable" x={x * CELL + 3} y={y * CELL + 3} width={CELL - 6} height={CELL - 6} rx={6} fill={active?.id === sel?.id ? 'rgba(143,191,106,0.28)' : 'rgba(201,154,69,0.12)'} pointerEvents="none" />; })}
                 {cb.units.filter((u) => u.x !== null && u.y !== null).map((u) => {
                   const st = unitHp(u);
                   const down = st.hp <= 0;
                   const isActive = active?.id === u.id;
                   const isSel = selected === u.id;
-                  const cx = u.x! * CELL + CELL / 2, cy = u.y! * CELL + CELL / 2;
+                  const isTarget = cb.started && target === u.id && actor?.id !== u.id;
+                  const dragging = drag?.id === u.id;
+                  const cx = dragging ? drag!.x : u.x! * CELL + CELL / 2, cy = dragging ? drag!.y : u.y! * CELL + CELL / 2;
                   const frac = st.maxHp ? st.hp / st.maxHp : 0;
                   const r = CELL * 0.38;
                   const circ = 2 * Math.PI * (r + 4);
                   const hs = hpState(st.hp, st.maxHp);
                   return (
-                    <g key={u.id} data-testid="unit-token" data-name={u.name} data-x={u.x} data-y={u.y} style={{ cursor: 'pointer' }}>
+                    <g key={u.id} data-testid="unit-token" data-name={u.name} data-x={u.x} data-y={u.y} {...(tool === 'move' ? { 'data-drag': '' } : {})} onPointerDown={(e) => startDrag(e, u)} style={{ cursor: tool === 'move' ? 'grab' : 'pointer', touchAction: 'none' }} opacity={dragging ? 0.85 : 1}>
                       {isActive && <circle cx={cx} cy={cy} r={r + 10} fill="none" stroke="#e2bd6a" strokeWidth={3}><animate attributeName="opacity" values="1;0.4;1" dur="1.6s" repeatCount="indefinite" /></circle>}
+                      {isTarget && <circle cx={cx} cy={cy} r={r + 9} fill="none" stroke="#e06a5a" strokeWidth={3} strokeDasharray="6 4" data-testid="target-ring" />}
                       <circle cx={cx} cy={cy} r={r + 4} fill="none" stroke="#0e0c0a" strokeWidth={4} />
                       <circle cx={cx} cy={cy} r={r + 4} fill="none" stroke={hs === 'ok' ? '#8fbf6a' : hs === 'angeschlagen' ? '#e2bd6a' : '#e06a5a'} strokeWidth={4} strokeDasharray={`${circ * frac} ${circ}`} transform={`rotate(-90 ${cx} ${cy})`} />
                       <circle cx={cx} cy={cy} r={r} fill={down ? '#3a3128' : u.color} stroke={isSel ? '#fbf5e6' : u.side === 'enemy' ? '#2e0f0a' : '#2e2214'} strokeWidth={isSel ? 3 : 2} />
@@ -318,6 +392,7 @@ function CombatBoard() {
               </>
             )}
           </PanZoom>
+          <TerrainLegend cb={cb} />
           {unplaced.length > 0 && (
             <div className="mt-2 rounded-xl border border-dashed border-gold-700/40 p-3">
               <div className="mb-2 text-xs uppercase tracking-wider text-parchment-200/60">Noch nicht aufgestellt – antippen, dann Feld wählen</div>
@@ -325,16 +400,14 @@ function CombatBoard() {
                 {unplaced.map((u) => <button key={u.id} className={cn('btn-secondary !min-h-[38px]', selected === u.id && '!border-gold-400 text-gold-300')} onClick={() => { setSelected(u.id); setTool('move'); }} data-testid="unplaced-unit"><span className="h-3 w-3 rounded-full" style={{ background: u.color }} /> {u.name}</button>)}
                 <button className="btn-ghost !min-h-[38px]" onClick={() => {
                   updCombat((x) => {
-                    const taken = new Set([...x.units.filter((u) => u.x !== null).map((u) => `${u.x},${u.y}`), ...x.obstacles.map((o) => `${o.x},${o.y}`)]);
-                    let pi = 0, ei = 0;
+                    const taken = new Set([...x.units.filter((u) => u.x !== null).map((u) => `${u.x},${u.y}`)]);
+                    const free = (col: number, row: number) => !taken.has(`${col},${row}`) && !isBlocked(x, col, row);
                     x.units.forEach((u) => {
                       if (u.x !== null) return;
                       const left = u.side !== 'enemy';
-                      for (let tries = 0; tries < x.cols * x.rows; tries++) {
-                        const n = left ? pi++ : ei++;
-                        const col = left ? Math.floor(n / x.rows) + 1 : x.cols - 2 - Math.floor(n / x.rows);
-                        const row = (n % x.rows);
-                        if (!taken.has(`${col},${row}`)) { u.x = col; u.y = row; taken.add(`${col},${row}`); break; }
+                      outer: for (let k = 0; k < x.cols; k++) {
+                        const col = left ? 1 + k : x.cols - 2 - k;
+                        for (let row = 0; row < x.rows; row++) if (col >= 0 && col < x.cols && free(col, row)) { u.x = col; u.y = row; taken.add(`${col},${row}`); break outer; }
                       }
                     });
                   });
@@ -344,17 +417,18 @@ function CombatBoard() {
           )}
         </div>
 
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3">
+          {actor && <ActionPanel actor={actor} activeId={active?.id} targetId={target} onTarget={setTarget} />}
           <Card title="Initiative-Reihenfolge" bodyClass="p-2">
             <ul className="space-y-1.5" data-testid="initiative-list">
               {[...order, ...cb.units.filter((u) => u.initiative === null)].map((u) => (
-                <UnitRow key={u.id} u={u} active={active?.id === u.id} selected={selected === u.id} onSelect={() => setSelected(u.id)} onDamage={(d) => unitDamage(u, d)} onRemove={() => removeUnit(u.id)} onInit={(v) => updCombat((x) => { const y = x.units.find((z) => z.id === u.id); if (y) y.initiative = v; })} dm={dm} />
+                <UnitRow key={u.id} u={u} active={active?.id === u.id} selected={selected === u.id} onSelect={() => setSelected(u.id)} onDamage={(d) => changeUnitHp(u.id, d)} onRemove={() => removeUnit(u.id)} onInit={(v) => updCombat((x) => { const y = x.units.find((z) => z.id === u.id); if (y) y.initiative = v; })} dm={dm} />
               ))}
             </ul>
             {!cb.started && <button className="btn-ghost mt-2 w-full !min-h-[38px] text-xs" onClick={() => rollInitiative(false)}><RotateCcw size={14} /> Alle neu würfeln</button>}
           </Card>
-          <Card title="Kampfprotokoll" bodyClass="max-h-56 overflow-y-auto">
-            {cb.log.length === 0 ? <p className="text-sm text-parchment-200/50">Noch keine Einträge.</p> : <ul className="space-y-1 text-xs text-parchment-200/75">{cb.log.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+          <Card title="Kampfprotokoll" bodyClass="max-h-64 overflow-y-auto">
+            {cb.log.length === 0 ? <p className="text-sm text-parchment-200/50">Noch keine Einträge.</p> : <ul className="space-y-1 text-xs text-parchment-200/75" data-testid="combat-log">{cb.log.map((l, i) => <li key={i}>{l}</li>)}</ul>}
           </Card>
         </div>
       </div>
@@ -415,7 +489,8 @@ function AddUnitDialog({ onClose }: { onClose: () => void }) {
   const c = useCampaign();
   const update = useUpdate();
   const cb = c.combat!;
-  const [tpl, setTpl] = useState(c.enemies[0]?.id ?? '');
+  const templates = allEnemyTemplates(c);
+  const [tpl, setTpl] = useState(templates[0]?.name ?? '');
   const [count, setCount] = useState(1);
   const [custom, setCustom] = useState({ name: '', hp: 10, ac: 12, speed: 9, side: 'enemy' as UnitSide });
   const missingHeroes = c.characters.filter((ch) => !cb.units.some((u) => u.characterId === ch.id));
@@ -423,18 +498,18 @@ function AddUnitDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal open onClose={onClose} title="Einheit hinzufügen">
       <div className="space-y-5">
-        {c.enemies.length > 0 && (
+        {templates.length > 0 && (
           <div>
             <div className="label">Aus Vorlage</div>
             <div className="flex flex-wrap gap-2">
               <select className="input !w-auto flex-1" value={tpl} onChange={(e) => setTpl(e.target.value)} aria-label="Gegnervorlage">
-                {c.enemies.map((t) => <option key={t.id} value={t.id}>{t.name} (TP {t.maxHp}, RK {t.ac})</option>)}
+                {templates.map((t) => <option key={t.name} value={t.name}>{t.name} (TP {t.maxHp}, RK {t.ac})</option>)}
               </select>
               <NumberInput value={count} min={1} max={20} compact onChange={setCount} ariaLabel="Anzahl" />
               <button className="btn-primary" data-testid="add-from-template" onClick={() => {
-                const t = c.enemies.find((x) => x.id === tpl)!;
+                const t = templates.find((x) => x.name === tpl)!;
                 const existing = cb.units.filter((u) => u.name.startsWith(t.name)).length;
-                add(Array.from({ length: count }, (_, i) => enemyFromTemplate(t, count + existing > 1 ? `${t.name} ${existing + i + 1}` : t.name, cb.units.length + i)));
+                add(Array.from({ length: count }, (_, i) => ({ id: uid(), name: count + existing > 1 ? `${t.name} ${existing + i + 1}` : t.name, side: 'enemy' as UnitSide, hp: t.maxHp, maxHp: t.maxHp, ac: t.ac, speed: t.speed, initiative: null, x: null, y: null, conditions: [], movedThisTurn: 0, color: ENEMY_COLORS[(cb.units.length + i) % ENEMY_COLORS.length], initBonus: t.initiativeBonus, attacks: t.attacks, notes: t.notes })));
               }}>Hinzufügen</button>
             </div>
           </div>
@@ -466,7 +541,7 @@ function EndCombatDialog({ onClose }: { onClose: () => void }) {
   const update = useUpdate();
   const toast = useToast();
   const cb = c.combat!;
-  const defeated = cb.units.filter((u) => u.side === 'enemy' && u.hp <= 0).map((u) => u.name);
+  const defeated = cb.units.filter((u) => u.side === 'enemy' && unitStats(c, u).hp <= 0).map((u) => u.name);
   const [text, setText] = useState(`Kampf „${cb.name}“ nach ${cb.round} Runde(n) beendet.${defeated.length ? ` Besiegt: ${defeated.join(', ')}.` : ''}`);
   const end = (journal: boolean) => {
     update((d) => {

@@ -67,14 +67,31 @@ export function attackBonus(c: Character, ability: Ability, proficient: boolean,
   return abilityMod(c.abilities[ability]) + (proficient ? proficiencyBonus(c.level) : 0) + (extra || 0);
 }
 
+/** Zauberfoki: ihr magischer Bonus erhöht Zauberangriff und Zauber-SG. */
+const FOCUS_IDS = new Set(['zauberstab', 'kristallkugel', 'kristall', 'kampfstab', 'symbol', 'buch']);
+
+export function focusBonus(c: Character): { bonus: number; item?: string } {
+  let best = 0, item: string | undefined;
+  c.inventory.forEach((i) => {
+    if (!i.equipped || i.condition === 'zerstoert' || !i.gearId || !FOCUS_IDS.has(i.gearId)) return;
+    if ((i.magicBonus ?? 0) > best) { best = i.magicBonus ?? 0; item = i.name; }
+  });
+  return { bonus: best, item };
+}
+
 export function spellSaveDc(c: Character): number | null {
   if (!c.spellcastingAbility) return null;
-  return 8 + proficiencyBonus(c.level) + abilityMod(c.abilities[c.spellcastingAbility]);
+  return 8 + proficiencyBonus(c.level) + abilityMod(c.abilities[c.spellcastingAbility]) + focusBonus(c).bonus;
 }
 
 export function spellAttackBonus(c: Character): number | null {
   if (!c.spellcastingAbility) return null;
-  return proficiencyBonus(c.level) + abilityMod(c.abilities[c.spellcastingAbility]);
+  return proficiencyBonus(c.level) + abilityMod(c.abilities[c.spellcastingAbility]) + focusBonus(c).bonus;
+}
+
+/** Zaubermodifikator (für Heilung usw.) */
+export function spellMod(c: Character): number {
+  return c.spellcastingAbility ? abilityMod(c.abilities[c.spellcastingAbility]) : 0;
 }
 
 // Erfahrungspunkte-Schwellen für Stufe 1–20 (SRD)

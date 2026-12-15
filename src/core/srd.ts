@@ -5,6 +5,7 @@ import { abilityMod } from './rules';
 import { GEAR_BY_ID, defaultAppearance, equipItem } from './equipment';
 import type { Item } from './types';
 import { uid } from './id';
+import { enrichSpell } from './spells';
 
 export interface RacePreset {
   name: string;
@@ -115,6 +116,20 @@ export const CLASSES: ClassPreset[] = [
     description: 'Angeborene, wilde Magie.' },
 ];
 
+/** Hausregel Eldoria: Grundwerte nach Klasse + Volksbonus, dazu Bonuspunkte zum freien Verteilen. */
+export const BONUS_POINTS = 8;
+export const BONUS_MAX_PER_ABILITY = 2;
+export const START_ABILITY_CAP = 18;
+
+export function raceBonus(race: string, a: Ability): number {
+  return RACES.find((r) => r.name === race)?.bonuses[a] ?? 0;
+}
+
+/** Wie viele Bonuspunkte darf dieses Attribut noch bekommen? */
+export function bonusRoom(base: number, race: string, a: Ability, bonus: number, spent: number): boolean {
+  return bonus < BONUS_MAX_PER_ABILITY && spent < BONUS_POINTS && base + raceBonus(race, a) + bonus < START_ABILITY_CAP;
+}
+
 /** Standard-Attributsreihe für schnelle Charaktererstellung. */
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
 
@@ -142,11 +157,11 @@ export function buildCharacter(opts: { name: string; player: string; race: strin
   const race = RACES.find((r) => r.name === opts.race) ?? RACES[0];
   const cls = CLASSES.find((c) => c.name === opts.className) ?? CLASSES[0];
   const abilities = { ...opts.base };
-  (Object.keys(race.bonuses) as Ability[]).forEach((a) => (abilities[a] = Math.min(20, abilities[a] + (race.bonuses[a] ?? 0))));
+  (Object.keys(race.bonuses) as Ability[]).forEach((a) => (abilities[a] = Math.min(START_ABILITY_CAP, abilities[a] + (race.bonuses[a] ?? 0))));
   const conMod = abilityMod(abilities.con);
   const maxHp = Math.max(1, cls.hitDie + conMod);
   const feat = (x: [string, string]): Feature => ({ id: uid(), name: x[0], description: x[1] });
-  const spells: Spell[] = (cls.spells ?? []).map(([name, level, description]) => ({ id: uid(), name, level, description, prepared: true }));
+  const spells: Spell[] = (cls.spells ?? []).map(([name, level, description]) => enrichSpell({ id: uid(), name, level, description, prepared: true }));
   const slots: SpellSlotLevel[] = cls.slots1 ? [{ level: 1, max: cls.slots1, used: 0 }] : [];
   const skills: Character['skills'] = {};
   opts.skills.forEach((s) => (skills[s] = 1));

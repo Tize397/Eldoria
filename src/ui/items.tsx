@@ -9,6 +9,7 @@ import type { ItemCondition } from '../core/types';
 import { type InvRef, changeQuantity, getInventory, invLabel, moveItem, removeItem, upsertItem, changeGold, getGold, transferGold, equip, unequip } from '../state/actions';
 import { Modal, Field, NumberInput, ConfirmButton, EmptyState, Badge, cn } from './components';
 import { item as makeItem } from '../core/seed';
+import { CATALOG, CATALOG_GROUPS, itemFromCatalog, type CatalogEntry, type CatalogGroup } from '../core/catalog';
 
 export const ITEM_ICONS: Record<string, typeof Sword> = { sword: Sword, shield: Shield, flask: FlaskConical, food: Apple, scroll: Scroll, sparkles: Sparkles, package: Package, gem: Gem, key: Key, coins: Coins, book: BookOpen, wand: Wand2, crown: Crown };
 
@@ -137,6 +138,7 @@ export function InventoryPanel({ owner, showGold = true }: { owner: InvRef; show
   const ownerChar = owner === 'party' ? undefined : c.characters.find((x) => x.id === owner);
   const [editing, setEditing] = useState<Item | null | 'new'>(null);
   const [moving, setMoving] = useState<Item | null>(null);
+  const [catalog, setCatalog] = useState(false);
   const [filter, setFilter] = useState<ItemCategory | 'alle'>('alle');
   const [q, setQ] = useState('');
   const [dragOver, setDragOver] = useState(false);
@@ -176,7 +178,8 @@ export function InventoryPanel({ owner, showGold = true }: { owner: InvRef; show
           <option value="alle">Alle Kategorien</option>
           {(Object.keys(CATEGORY_LABELS) as ItemCategory[]).map((k) => <option key={k} value={k}>{CATEGORY_LABELS[k]}</option>)}
         </select>
-        <button className="btn-primary" onClick={() => setEditing('new')} data-testid={`add-item-${owner}`}><Plus size={16} /> Gegenstand</button>
+        <button className="btn-primary" onClick={() => setCatalog(true)} data-testid={`catalog-${owner}`}><BookOpen size={16} /> Aus Katalog</button>
+        <button className="btn-secondary" onClick={() => setEditing('new')} data-testid={`add-item-${owner}`}><Plus size={16} /> Gegenstand</button>
       </div>
 
       {items.length === 0 ? <EmptyState title="Leer" text="Noch keine Gegenstände. Am Desktop kannst du Gegenstände auch hierher ziehen." /> : (
@@ -217,6 +220,7 @@ export function InventoryPanel({ owner, showGold = true }: { owner: InvRef; show
         />
       )}
       {moving && <MoveDialog from={owner} item={moving} onClose={() => setMoving(null)} />}
+      {catalog && <CatalogPicker owner={owner} onClose={() => setCatalog(false)} />}
     </div>
   );
 }
@@ -306,5 +310,70 @@ export function ItemBadges({ item, ch }: { item: Item; ch?: Character }) {
       {item.condition === 'zerstoert' && <Badge tone="gray">zerstört</Badge>}
       {prof && !prof.ok && <span title={`${prof.reason} – ${prof.effect}`} data-testid="badge-not-proficient"><Badge tone="red">nicht geübt</Badge></span>}
     </>
+  );
+}
+
+/** Gegenstand aus dem Katalog wählen: Suche, Gruppen, Menge, magischer Bonus, direkt anlegen. */
+export function CatalogPicker({ owner, onClose }: { owner: InvRef; onClose: () => void }) {
+  const c = useCampaign();
+  const toast = useToast();
+  const ch = owner === 'party' ? undefined : c.characters.find((x) => x.id === owner);
+  const [q, setQ] = useState('');
+  const [group, setGroup] = useState<CatalogGroup | 'alle'>('alle');
+  const [pick, setPick] = useState<CatalogEntry | null>(null);
+  const [qty, setQty] = useState(1);
+  const [magic, setMagic] = useState(0);
+  const [wear, setWear] = useState(true);
+  const shown = CATALOG.filter((e) => (group === 'alle' || e.group === group) && (!q || e.name.toLowerCase().includes(q.toLowerCase()) || e.description.toLowerCase().includes(q.toLowerCase())));
+  const gear = pick?.gearId ? GEAR_BY_ID[pick.gearId] : undefined;
+  const prof = ch && gear ? checkProficiency(ch, gear) : null;
+  const add = () => {
+    if (!pick) return;
+    const it = itemFromCatalog(pick, { quantity: qty, magicBonus: gear ? magic : 0 });
+    upsertItem(owner, it);
+    let notes: string[] = [];
+    if (ch && gear && wear) notes = equip(ch.id, it.id);
+    toast(`${it.name}${qty > 1 ? ` ×${qty}` : ''} hinzugefügt${ch && gear && wear ? ' und angelegt' : ''}.${notes.length ? ' ' + notes.join(' ') : ''}`, notes.some((n) => n.startsWith('⚠')) ? 'warn' : 'success');
+    onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title={`Aus Katalog – ${invLabel(c, owner)}`} wide footer={<><button className="btn-ghost" onClick={onClose}>Abbrechen</button><button className="btn-primary" disabled={!pick} onClick={add} data-testid="catalog-add"><Plus size={16} /> {pick ? `${pick.name} hinzufügen` : 'Erst auswählen'}</button></>}>
+      <div className="space-y-3">
+        <div className="relative">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-parchment-200/40" />
+          <input className="input !pl-9" placeholder="z. B. Heiltrank, Langschwert, Seil …" value={q} onChange={(e) => setQ(e.target.value)} autoFocus aria-label="Katalog durchsuchen" data-testid="catalog-search" />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(['alle', ...CATALOG_GROUPS] as const).map((g) => <button key={g} className={cn('chip', group === g ? 'border-gold-400 bg-gold-500/15 text-gold-300' : 'border-gold-700/25 text-parchment-200/65')} onClick={() => setGroup(g)}>{g === 'alle' ? 'Alle' : g}</button>)}
+        </div>
+        <ul className="max-h-[42vh] divide-y divide-gold-700/15 overflow-y-auto rounded-xl border border-gold-700/20" data-testid="catalog-list">
+          {shown.map((e) => {
+            const g = e.gearId ? GEAR_BY_ID[e.gearId] : undefined;
+            const p = ch && g ? checkProficiency(ch, g) : null;
+            return (
+              <li key={e.id}>
+                <button className={cn('flex w-full items-center gap-3 px-3 py-2 text-left transition', pick?.id === e.id ? 'bg-gold-500/12' : 'hover:bg-ink-800/60')} onClick={() => { setPick(e); setQty(e.quantity ?? 1); setMagic(0); }} data-testid="catalog-entry" data-name={e.name}>
+                  <ItemIcon icon={e.icon} rarity={e.rarity} size={18} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5 font-medium">{e.name}{p && <Badge tone="gold">nicht geübt</Badge>}</span>
+                    <span className="block truncate text-xs text-parchment-200/55">{g ? gearSummary(g) : e.heal ? `Heilt ${e.heal} TP` : e.description}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-parchment-200/50">{e.value ? `${e.value} G` : ''}</span>
+                </button>
+              </li>
+            );
+          })}
+          {shown.length === 0 && <li className="px-3 py-4 text-center text-sm text-parchment-200/50">Nichts gefunden – über „Gegenstand“ kannst du alles frei anlegen.</li>}
+        </ul>
+        {pick && (
+          <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gold-600/30 bg-ink-950/40 p-3">
+            <Field label="Menge"><NumberInput value={qty} min={1} max={999} compact onChange={setQty} ariaLabel="Menge" /></Field>
+            {gear && <Field label="Magischer Bonus"><NumberInput value={magic} min={0} max={3} compact onChange={setMagic} ariaLabel="Magischer Bonus" /></Field>}
+            {ch && gear && <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" className="h-5 w-5 accent-gold-500" checked={wear} onChange={(e) => setWear(e.target.checked)} data-testid="catalog-equip" /> direkt anlegen</label>}
+            {prof && <p className="w-full text-xs text-gold-400">⚠ {prof.reason} – {prof.effect}</p>}
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }

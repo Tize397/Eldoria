@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Dices, RotateCcw, Lock } from 'lucide-react';
+import { Dices, RotateCcw, Lock, Wand2 } from 'lucide-react';
+import { ProbeAssistant } from '../probe';
 import type { RollMode } from '../../core/types';
 import { DICE_SIDES, formatExpression, parseExpression } from '../../core/dice';
 import { useCampaign } from '../../state/store';
@@ -31,6 +32,7 @@ export function DicePage() {
   const [who, setWho] = useState('');
   const [free, setFree] = useState('');
   const [filter, setFilter] = useState('');
+  const [probe, setProbe] = useState(false);
 
   const poolExpr = useMemo(() => {
     const dice = Object.entries(pool).filter(([, n]) => n > 0).map(([s, n]) => ({ count: n, sides: Number(s) }));
@@ -54,7 +56,8 @@ export function DicePage() {
 
   return (
     <div>
-      <PageHeader title="Würfel" subtitle="Tippe Würfel an, um sie in den Becher zu legen. Jeder Wurf wird unveränderlich protokolliert." />
+      <PageHeader title="Würfel" subtitle="Tippe Würfel an, um sie in den Becher zu legen. Jeder Wurf wird unveränderlich protokolliert." actions={<button className="btn-primary" onClick={() => setProbe(true)} data-testid="probe-open"><Wand2 size={16} /> Was willst du tun?</button>} />
+      {probe && <ProbeAssistant onClose={() => setProbe(false)} />}
       <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
         <div className="space-y-5">
           <Card title="Würfelbecher">

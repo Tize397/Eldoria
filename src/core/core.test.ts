@@ -6,7 +6,7 @@ import { createSeedCampaign } from './seed';
 import { parseChangeFile, evaluateChanges, applyChanges } from './changes';
 import { buildSaveFile, parseSaveFile } from './saveFile';
 import { buildDmSummary } from './summary';
-import type { Campaign } from './types';
+import type { Campaign, Spell } from './types';
 import { effectiveStats, equipItem, detectGear, gearVisuals, checkProficiency, GEAR_BY_ID } from './equipment';
 import { renderCharacter } from './avatar';
 
@@ -291,5 +291,138 @@ describe('Übung nach Klasse', () => {
     expect(['platte', 'zweihaender', 'turmschild', 'langbogen'].every((id) => checkProficiency(k, GEAR_BY_ID[id]).ok)).toBe(true);
     const custom = { ...make('Kämpfer'), className: 'Hexenjäger' };
     expect(checkProficiency(custom, GEAR_BY_ID.platte).ok).toBe(true);
+  });
+});
+
+// ---------- Erweiterungen: Bonuspunkte, Kampf, Katalog, Arenen ----------
+import { BONUS_POINTS, bonusRoom, raceBonus } from './srd';
+import { ARENAS, ARENA_BY_ID, TERRAIN } from './arenas';
+import { ENCOUNTERS, createCombat, parseEnemyAttacks, stepToward, isBlocked, findTemplate } from './encounters';
+import { CATALOG, findCatalog, healOf, itemFromCatalog } from './catalog';
+import { critExpression, resolveAttack, resolveSave, cantripDamage, enemySaveBonus } from './combatActions';
+import { enrichSpell, spellInfo } from './spells';
+import { spellAttackBonus } from './rules';
+
+/** Deterministische „Würfel“: liefert der Reihe nach die angegebenen Augenzahlen (für W20 und W8). */
+function fixed(...faces: [number, number][]) {
+  let i = 0;
+  return () => faces[Math.min(i++, faces.length - 1)][0];
+}
+
+describe('Bonuspunkte bei der Erstellung', () => {
+  it('erlaubt höchstens 8 Punkte, +2 je Attribut und Endwert 18', () => {
+    expect(BONUS_POINTS).toBe(8);
+    expect(bonusRoom(15, 'Mensch', 'str', 0, 0)).toBe(true);
+    expect(bonusRoom(15, 'Mensch', 'str', 2, 2)).toBe(false); // schon +2
+    expect(bonusRoom(10, 'Mensch', 'cha', 0, 8)).toBe(false); // alle Punkte verteilt
+    expect(raceBonus('Zwerg', 'con')).toBe(2);
+    expect(bonusRoom(16, 'Zwerg', 'con', 0, 0)).toBe(false); // 16+2 = 18 erreicht
+  });
+});
+
+describe('Kampfregeln', () => {
+  it('verdoppelt bei kritischen Treffern die Würfel, nicht den Modifikator', () => {
+    expect(critExpression('1W8+3')).toBe('2W8+3');
+    expect(critExpression('2W6')).toBe('4W6');
+    expect(cantripDamage('1W10', 1)).toBe('1W10');
+    expect(cantripDamage('1W10', 5)).toBe('2W10');
+    expect(cantripDamage('1W8', 17)).toBe('4W8');
+  });
+  it('Treffer nur, wenn Wurf + Bonus die RK erreicht; 20 trifft immer, 1 verfehlt immer', () => {
+    const miss = resolveAttack({ attacker: 'A', target: 'B', weapon: 'Schwert', bonus: 3, damage: '1W8+1', targetAc: 15, random: fixed([11, 20]) });
+    expect(miss.hit).toBe(false);
+    expect(miss.amount).toBe(0);
+    const hit = resolveAttack({ attacker: 'A', target: 'B', weapon: 'Schwert', bonus: 3, damage: '1W8+1', targetAc: 15, random: fixed([12, 20], [5, 8]) });
+    expect(hit.hit).toBe(true);
+    expect(hit.amount).toBe(6);
+    const crit = resolveAttack({ attacker: 'A', target: 'B', weapon: 'Schwert', bonus: 0, damage: '1W8+1', targetAc: 30, random: fixed([20, 20], [5, 8], [5, 8]) });
+    expect(crit.crit).toBe(true);
+    expect(crit.amount).toBe(11);
+    const fumble = resolveAttack({ attacker: 'A', target: 'B', weapon: 'Schwert', bonus: 20, damage: '1W8', targetAc: 5, random: fixed([1, 20]) });
+    expect(fumble.hit).toBe(false);
+  });
+  it('Rettungswurf: Erfolg halbiert bzw. verhindert Schaden', () => {
+    const saved = resolveSave({ caster: 'M', target: 'G', spell: 'Brennende Hände', dc: 13, saveBonus: 2, saveLabel: 'GES', damage: '3W6', halfOnSave: true, random: fixed([15, 20], [4, 6], [4, 6], [4, 6]) });
+    expect(saved.saved).toBe(true);
+    expect(saved.amount).toBe(6);
+    const none = resolveSave({ caster: 'M', target: 'G', spell: 'Heilige Flamme', dc: 13, saveBonus: 0, saveLabel: 'GES', damage: '1W8', random: fixed([18, 20]) });
+    expect(none.amount).toBe(0);
+    expect(enemySaveBonus('GES-Rettungswurf +3', 'GES')).toBe(3);
+  });
+  it('liest Gegnerangriffe aus dem Text', () => {
+    expect(parseEnemyAttacks('Krummsäbel +4 (1W6+2), Kurzbogen +4 (1W6+2)')).toEqual([
+      { name: 'Krummsäbel', bonus: 4, damage: '1W6+2', extra: '' },
+      { name: 'Kurzbogen', bonus: 4, damage: '1W6+2', extra: '' },
+    ]);
+  });
+  it('Zauber haben hinterlegte Mechanik; Zauberangriff nutzt den Fokusbonus', () => {
+    const s = enrichSpell<Spell>({ id: 'x', name: 'Feuerpfeil', level: 0, description: '', prepared: true });
+    expect(s.kind).toBe('angriff');
+    expect(s.damage).toBe('1W10');
+    expect(spellInfo({ name: 'Magisches Geschoss' })!.kind).toBe('auto');
+    const c = campaignWithHeroes();
+    const lyra = c.characters.find((x) => x.name === 'Lyra')!;
+    const before = spellAttackBonus(lyra)!;
+    const k = itemFromCatalog(findCatalog('Kristall (Zauberfokus)')!, { magicBonus: 1 });
+    lyra.inventory.push(k);
+    equipItem(lyra, k.id);
+    expect(spellAttackBonus(lyra)).toBe(before + 1);
+  });
+});
+
+describe('Arenen und Begegnungen', () => {
+  it('über 40 Arenen, alle Startbereiche frei und jede Seite erreichbar', () => {
+    expect(ARENAS.length).toBeGreaterThanOrEqual(40);
+    ARENAS.forEach((a) => {
+      expect(a.cells.every((x) => TERRAIN[x.t])).toBe(true);
+      const c = campaignWithHeroes();
+      const cb = createCombat(c, { arena: a.id, enemies: [{ name: 'Goblin', count: 3 }] });
+      expect(cb.units.every((u) => u.x !== null && !isBlocked(cb, u.x, u.y!))).toBe(true);
+      const hero = cb.units[0], foe = cb.units[cb.units.length - 1];
+      const path = stepToward(cb, { x: foe.x!, y: foe.y! }, { x: hero.x!, y: hero.y! }, 999, () => false);
+      expect(path, a.id).not.toBeNull();
+    });
+  });
+  it('alle fertigen Begegnungen verweisen auf vorhandene Arenen und Gegner', () => {
+    const c = createSeedCampaign();
+    ENCOUNTERS.forEach((e) => {
+      expect(ARENA_BY_ID[e.arena], e.id).toBeTruthy();
+      e.enemies.forEach((x) => expect(findTemplate(c, x.name), x.name).toBeTruthy());
+    });
+  });
+  it('Kampf per Änderungsprotokoll starten und beenden', () => {
+    const c = campaignWithHeroes();
+    const parsed = parseChangeFile(JSON.stringify({ changes: [{ op: 'startCombat', name: 'Hinterhalt', arena: 'wald-1', enemies: [{ name: 'Goblin', count: 2 }] }] }));
+    const ev = evaluateChanges(c, parsed);
+    expect(ev[0].ok).toBe(true);
+    const res = applyChanges(c, ev.map((e) => e.change!));
+    expect(res.campaign.combat!.units.filter((u) => u.side === 'enemy')).toHaveLength(2);
+    expect(res.campaign.combat!.arenaId).toBe('wald-1');
+    const bad = evaluateChanges(c, parseChangeFile(JSON.stringify({ changes: [{ op: 'startCombat', arena: 'mondbasis', enemies: [{ name: 'Goblin', count: 1 }] }] })));
+    expect(bad[0].ok).toBe(false);
+    const end = evaluateChanges(res.campaign, parseChangeFile(JSON.stringify({ changes: [{ op: 'endCombat' }] })));
+    expect(applyChanges(res.campaign, end.map((e) => e.change!)).campaign.combat).toBeNull();
+  });
+});
+
+describe('Gegenstandskatalog', () => {
+  it('Katalogeinträge mit Spielwerten; magische Waffe per Änderung anlegen', () => {
+    expect(CATALOG.length).toBeGreaterThan(60);
+    expect(healOf(itemFromCatalog(findCatalog('Heiltrank')!))).toBe('2W4+2');
+    const c = campaignWithHeroes();
+    const ev = evaluateChanges(c, parseChangeFile(JSON.stringify({ changes: [{ op: 'addItem', target: 'Kael', item: { name: 'Langschwert', magicBonus: 1 }, equip: true }] })));
+    expect(ev[0].ok).toBe(true);
+    const kael = applyChanges(c, ev.map((e) => e.change!)).campaign.characters.find((x) => x.name === 'Kael')!;
+    const sword = kael.inventory.find((i) => i.name === 'Langschwert +1')!;
+    expect(sword.equipped).toBe(true);
+    expect(effectiveStats(kael).attacks.some((a) => a.name.startsWith('Langschwert +1'))).toBe(true);
+  });
+  it('Zusammenfassung enthält Katalog, Arenen, Gegnerwerte und Zauberwerte', () => {
+    const txt = buildDmSummary(campaignWithHeroes(), { includeDmSecrets: false, journalCount: 3 } as never);
+    expect(txt).toContain('Ausrüstungskatalog');
+    expect(txt).toContain('wald-1');
+    expect(txt).toContain('Goblin');
+    expect(txt).toContain('Zauberangriff');
+    expect(txt).toContain('eldoria-changes');
   });
 });

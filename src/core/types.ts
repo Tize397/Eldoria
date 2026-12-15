@@ -79,6 +79,11 @@ export interface Spell {
   level: number; // 0 = Zaubertrick
   description: string;
   prepared: boolean;
+  // Mechanik (optional; wird bei bekannten Zaubern automatisch ergänzt)
+  kind?: 'angriff' | 'rettungswurf' | 'auto' | 'heilung' | 'effekt';
+  damage?: string;
+  damageType?: string;
+  save?: Ability;
 }
 
 export interface SpellSlotLevel {
@@ -255,6 +260,8 @@ export interface CombatUnit {
   conditions: string[];
   movedThisTurn: number; // Meter
   initBonus?: number; // Initiativebonus (Gegner aus Vorlage)
+  attacks?: string; // Angriffe der Gegnervorlage, z. B. „Krummsäbel +4 (1W6+2)“
+  notes?: string;
   color: string;
 }
 
@@ -267,8 +274,10 @@ export interface Combat {
   round: number;
   turnIndex: number; // Index in der Initiative-Reihenfolge
   started: boolean;
-  obstacles: { x: number; y: number }[];
+  obstacles: { x: number; y: number; t?: string }[]; // t = Geländeart (siehe arenas.ts)
   log: string[];
+  arenaId?: string;
+  ground?: string; // Bodenfarbe der Arena
 }
 
 export interface DiceTerm {

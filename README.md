@@ -53,12 +53,12 @@ fasse alle Änderungen seit der letzten Zusammenfassung als JSON im Eldoria-Form
 | Bereich | Was ihr damit macht |
 |---|---|
 | **Übersicht** | Kampagne, Ort, Kapitel, Hauptquest, beide Helden mit TP-Balken und Warnung bei kritischen TP, Gold, Vorräte, letzte Ereignisse, offene Aufgaben |
-| **Helden** | Vollständiger Charakterbogen mit automatisch berechneten Modifikatoren, Übungsbonus, Fertigkeiten, Rettungswürfen, Angriffsboni, Zaubern, Zauberplätzen und Zuständen. Antippen eines Wertes = Würfeln mit Bonus |
+| **Helden** | Erstellung mit Grundwerten je Volk + Klasse und 8 frei verteilbaren Bonuspunkten (max. +2 je Attribut, max. 18). Danach sind die Attribute nur in der Spielleiteransicht änderbar. Helden lassen sich in der Übersicht nach Bestätigung löschen. Vollständiger Charakterbogen mit automatisch berechneten Modifikatoren, Übungsbonus, Fertigkeiten, Rettungswürfen, Angriffsboni, Zaubern, Zauberplätzen und Zuständen. Antippen eines Wertes = Würfeln mit Bonus. Zauber zeigen Art, Würfel und Rettungswurf und haben eigene Würfelknöpfe |
 | **Aussehen & Ausrüstung** | Ganzkörperfigur aus SVG-Ebenen (Basisfigur, Rüstung, Kopf, Waffen/Schilde, Umhänge/Taschen/Accessoires, magische Effekte). Die Figur zeigt genau das, was im Inventar angelegt ist. Abgelegte, übergebene, verkaufte oder zerstörte Gegenstände verschwinden. Beschädigte Teile zeigen Risse und Rost |
-| **Inventar** | Eigenes Inventar je Held plus Gruppeninventar mit Kategorien, Seltenheit, Wert und Gewicht. Gegenstände übergebt ihr per „Übergeben“-Knopf oder (am Desktop) per Drag & Drop. Gold lässt sich verwalten und übertragen |
-| **Würfel** | W4 bis W100, mehrere Würfel, Modifikator, Vorteil/Nachteil, optionaler SG. Kryptografisch sicherer Zufall. Die Historie lässt sich nicht verändern |
+| **Inventar** | Eigenes Inventar je Held plus Gruppeninventar mit Kategorien, Seltenheit, Wert und Gewicht. Gegenstände übergebt ihr per „Übergeben“-Knopf oder (am Desktop) per Drag & Drop. Gold lässt sich verwalten und übertragen. **„Aus Katalog“** bietet über 70 Gegenstände mit Spielwerten (Waffen, Rüstungen, Foki, Tränke, Abenteuerbedarf) inklusive Suche, magischem Bonus und „direkt anlegen“ |
+| **Würfel** | W4 bis W100, mehrere Würfel, Modifikator, Vorteil/Nachteil, optionaler SG. Kryptografisch sicherer Zufall. Die Historie lässt sich nicht verändern. **„Was willst du tun?“** wählt anhand der Absicht (klettern, schleichen, lügen …) die passende Probe samt Bonus |
 | **Karten** | Gezeichnete Weltkarte mit 28 Orten, Entdeckungssystem und Gruppenposition. Eigene Orts- und Dungeonkarten mit Räumen, Türen, Fallen, Geheimgängen und Nebel des Krieges |
-| **Kampf** | Raster (1 Feld = 1,5 m), Gegnervorlagen, Initiative, aktive Einheit, Reichweitenanzeige, Runden, Hindernisse. Die TP der Helden werden direkt mit dem Charakterbogen abgeglichen |
+| **Kampf** | 42 Arenen in 14 Schauplätzen mit Gelände (Bäume, Felsen, Wasser, Tische …), 12 fertige Begegnungen, Schnellstart (aufstellen + Initiative + los). Figuren ziehen per Maus/Finger, Wege um Hindernisse herum. Aktionsleiste: Waffen, Zauber (Zauberplätze werden verbraucht) und Tränke – die App würfelt gegen die RK, erkennt kritische Treffer und zieht Schaden ab. Gegner können automatisch ziehen und angreifen. Claude kann Kämpfe per Änderungsprotokoll starten (`startCombat`) |
 | **Quests & Tagebuch** | Quests mit Status, Questgeber, Ort, Belohnung und Hinweisen. Ein chronologisches Abenteuertagebuch |
 | **Personen** | NPC-Datenbank. Geheimnisse und unbekannte NPCs sind nur in der Spielleiteransicht sichtbar |
 | **Spielleiter** | Kampagnen-Briefing, Gegnervorlagen, Freischalten von Orten, NPCs und Quests mit einem Tipp |
@@ -125,9 +125,9 @@ docker compose up -d --build      # → http://<server>:8080
 ## Tests
 
 ```bash
-npm test               # 21 Unit-Tests: Regeln, Würfel, Änderungsprotokoll, Export/Import, Zusammenfassung
+npm test               # 43 Unit-Tests: Regeln, Würfel, Kampf, Arenen, Katalog, Änderungsprotokoll, Export/Import, Zusammenfassung
 npm run preview &      # Server starten, dann:
-npm run test:e2e       # Browser-Test aller 14 Pflichtszenarien (benötigt: pip install playwright)
+npm run test:e2e       # Browser-Test: 14 Pflichtszenarien plus Kampf, Katalog, Proben, Löschen (25 Prüfungen) (benötigt: pip install playwright)
 ```
 
 ---
