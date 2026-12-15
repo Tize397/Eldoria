@@ -1,6 +1,7 @@
 import { useMemo, useState, type DragEvent } from 'react';
 import { Sword, Shield, FlaskConical, Apple, Scroll, Sparkles, Package, Gem, Key, Coins, Plus, Minus, Pencil, Trash2, ArrowRightLeft, BookOpen, Wand2, Crown, Search, Shirt } from 'lucide-react';
-import { GEAR, GEAR_BY_ID, SLOT_LABELS, detectGear, isEquippable, type GearDef } from '../core/equipment';
+import { GEAR, GEAR_BY_ID, SLOT_LABELS, detectGear, isEquippable, checkProficiency, type GearDef } from '../core/equipment';
+import type { Character } from '../core/types';
 import type { Item, ItemCategory, Rarity } from '../core/types';
 import { CATEGORY_LABELS, RARITY_LABELS } from '../core/rules';
 import { useCampaign, useToast } from '../state/store';
@@ -133,6 +134,7 @@ export function GoldControl({ owner }: { owner: InvRef }) {
 export function InventoryPanel({ owner, showGold = true }: { owner: InvRef; showGold?: boolean }) {
   const c = useCampaign();
   const items = getInventory(c, owner) ?? [];
+  const ownerChar = owner === 'party' ? undefined : c.characters.find((x) => x.id === owner);
   const [editing, setEditing] = useState<Item | null | 'new'>(null);
   const [moving, setMoving] = useState<Item | null>(null);
   const [filter, setFilter] = useState<ItemCategory | 'alle'>('alle');
@@ -183,7 +185,7 @@ export function InventoryPanel({ owner, showGold = true }: { owner: InvRef; show
             <li key={it.id} draggable onDragStart={(e) => { e.dataTransfer.setData('application/x-eldoria-item', JSON.stringify({ from: owner, itemId: it.id })); e.dataTransfer.effectAllowed = 'move'; }} className="flex items-center gap-3 px-3 py-2.5" data-testid="item-row">
               <ItemIcon icon={it.icon} rarity={it.rarity} />
               <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(it)}>
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5"><span className={cn('truncate font-medium', RARITY_COLORS[it.rarity].split(' ')[0], it.condition === 'zerstoert' && 'line-through opacity-60')}>{it.name}</span><ItemBadges item={it} /></div>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5"><span className={cn('truncate font-medium', RARITY_COLORS[it.rarity].split(' ')[0], it.condition === 'zerstoert' && 'line-through opacity-60')}>{it.name}</span><ItemBadges item={it} ch={ownerChar} /></div>
                 <div className="truncate text-xs text-parchment-200/50">{CATEGORY_LABELS[it.category]} · {RARITY_LABELS[it.rarity]}{it.value ? ` · ${it.value} G` : ''}{it.weight ? ` · ${it.weight.toLocaleString('de-DE')} kg` : ''}{it.description ? ` · ${it.description}` : ''}</div>
               </button>
               <div className="flex items-center">
@@ -293,14 +295,16 @@ export function EquipButton({ owner, item }: { owner: string; item: Item }) {
   );
 }
 
-export function ItemBadges({ item }: { item: Item }) {
+export function ItemBadges({ item, ch }: { item: Item; ch?: Character }) {
   const g = item.gearId && item.gearId !== '-' ? GEAR_BY_ID[item.gearId] : undefined;
+  const prof = ch && g ? checkProficiency(ch, g) : undefined;
   return (
     <>
       {item.equipped && <Badge tone="gold">{g ? SLOT_LABELS[item.slotUsed ?? g.slot] : 'angelegt'}</Badge>}
       {!!item.magicBonus && <Badge tone="blue">+{item.magicBonus}</Badge>}
       {item.condition === 'beschaedigt' && <Badge tone="red">beschädigt</Badge>}
       {item.condition === 'zerstoert' && <Badge tone="gray">zerstört</Badge>}
+      {prof && !prof.ok && <span title={`${prof.reason} – ${prof.effect}`} data-testid="badge-not-proficient"><Badge tone="red">nicht geübt</Badge></span>}
     </>
   );
 }

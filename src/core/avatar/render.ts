@@ -29,13 +29,13 @@ export interface Look {
 export interface AvatarState { down?: boolean; invisible?: boolean; poisoned?: boolean }
 export type Crop = 'full' | 'bust' | 'head';
 
-const OUT = '#2b1e14';
-const STEEL = '#aeb4b6';
-const STEEL_D = '#767d80';
-const STEEL_L = '#dfe3e2';
-const GOLD = '#c79a3e';
+const OUT = '#33251a';
+const STEEL = '#a4a9a6';
+const STEEL_D = '#6c716f';
+const STEEL_L = '#d8dbd6';
+const GOLD = '#ad8743';
 const WOOD = '#6f4c2e';
-const LEATHER = '#6e4a2c';
+const LEATHER = '#5f4430';
 
 type Pt = { x: number; y: number };
 const pt = (x: number, y: number): Pt => ({ x, y });
@@ -57,10 +57,10 @@ function limb(a: Pt, b: Pt, w1: number, w2: number): string {
 function layer(shapes: string[], fill: string, ow = 3.6, shaded = true): string {
   const s = shapes.join('');
   if (!s) return '';
-  let out = `<g fill="${OUT}" stroke="${OUT}" stroke-width="${ow}" stroke-linejoin="round">${s}</g><g fill="${fill}">${s}</g>`;
+  let out = `<g fill="${OUT}" stroke="${OUT}" stroke-width="${f(ow * 0.66)}" stroke-linejoin="round">${s}</g><g fill="${fill}">${s}</g>`;
   if (shaded) {
     const id = `c${++clipCounter}`;
-    out += `<clipPath id="${id}">${s}</clipPath><rect x="-40" y="-60" width="280" height="460" fill="url(#vol)" clip-path="url(#${id})"/>`;
+    out += `<clipPath id="${id}">${s}</clipPath><g clip-path="url(#${id})"><rect x="-40" y="-60" width="280" height="460" fill="url(#vol)"/><rect x="-40" y="-60" width="280" height="460" fill="url(#volv)"/></g>`;
   }
   return out;
 }
@@ -79,19 +79,22 @@ interface Anchors {
 }
 
 const BUILDS: Record<Build, { sw: number; ww: number; hw: number; torso: number; leg: number; head: number }> = {
-  mensch: { sw: 37, ww: 25, hw: 29, torso: 100, leg: 128, head: 1 },
-  elf: { sw: 33, ww: 21, hw: 26, torso: 102, leg: 138, head: 0.96 },
-  zwerg: { sw: 43, ww: 33, hw: 33, torso: 92, leg: 84, head: 1.06 },
-  halbling: { sw: 29, ww: 22, hw: 24, torso: 76, leg: 82, head: 1.02 },
-  ork: { sw: 44, ww: 30, hw: 32, torso: 106, leg: 126, head: 1.08 },
+  mensch: { sw: 35, ww: 23, hw: 27, torso: 100, leg: 150, head: 1 },
+  elf: { sw: 31, ww: 20, hw: 24, torso: 102, leg: 160, head: 0.95 },
+  zwerg: { sw: 42, ww: 33, hw: 32, torso: 94, leg: 96, head: 1.12 },
+  halbling: { sw: 27, ww: 21, hw: 22, torso: 78, leg: 94, head: 1.04 },
+  ork: { sw: 43, ww: 30, hw: 31, torso: 108, leg: 148, head: 1.02 },
 };
+
+/** Kopfgröße relativ zum Körper (kleiner = erwachsenere, realistischere Proportionen). */
+const HEAD_K = 0.78;
 
 function anchors(build: Build): Anchors {
   const b = BUILDS[build];
   const cx = 100, footY = 344;
   const hipY = footY - b.leg;
   const shoulderY = hipY - b.torso;
-  const hc = shoulderY - 36 * b.head;
+  const hc = shoulderY - 36 * b.head * HEAD_K;
   const waistY = shoulderY + b.torso * 0.78;
   const lx = b.hw * 0.48;
   return {
@@ -115,6 +118,15 @@ function headPath(A: Anchors): string {
   const { cx, hc, head: sc } = A;
   const w = 19 * sc, h = 24 * sc;
   return `<path d="M${cx - w},${hc - 2} C${cx - w},${hc - h - 6} ${cx + w},${hc - h - 6} ${cx + w},${hc - 2} C${cx + w},${hc + h * 0.62} ${cx + w * 0.45},${hc + h} ${cx},${hc + h} C${cx - w * 0.45},${hc + h} ${cx - w},${hc + h * 0.62} ${cx - w},${hc - 2}Z"/>`;
+}
+
+/** Kopf-Koordinaten: Kopfteile werden in Originalgröße gezeichnet und als Gruppe verkleinert. */
+function headAnchors(A: Anchors): Anchors {
+  return { ...A, shoulderY: A.hc + (A.shoulderY - A.hc) / HEAD_K };
+}
+function headGroup(A: Anchors, content: string): string {
+  if (!content) return '';
+  return `<g transform="translate(${f(A.cx)} ${f(A.hc)}) scale(${HEAD_K}) translate(${f(-A.cx)} ${f(-A.hc)})">${content}</g>`;
 }
 
 const lerp = (a: Pt, b: Pt, t: number) => pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
@@ -157,7 +169,8 @@ function cloakBack(G: GearVisuals, A: Anchors): string {
   const { cx, shoulderY: s, sw, footY } = A;
   const bottom = footY - 16;
   const d = `<path d="M${cx - sw - 1},${s + 2} C${cx - sw - 14},${s + 80} ${cx - sw - 24},${bottom - 40} ${cx - sw - 26},${bottom} Q${cx - sw / 2},${bottom + 10} ${cx},${bottom - 2} Q${cx + sw / 2},${bottom + 10} ${cx + sw + 26},${bottom} C${cx + sw + 24},${bottom - 40} ${cx + sw + 14},${s + 80} ${cx + sw + 1},${s + 2} Q${cx},${s - 14} ${cx - sw - 1},${s + 2}Z"/>`;
-  return layer([d], shade(col, -0.12)) + `<g stroke="${shade(col, -0.32)}" stroke-width="1.5" fill="none" opacity=".7"><path d="M${cx - sw - 8},${s + 60} Q${cx - sw - 14},${bottom - 60} ${cx - sw - 16},${bottom - 4}"/><path d="M${cx + sw + 8},${s + 60} Q${cx + sw + 14},${bottom - 60} ${cx + sw + 16},${bottom - 4}"/></g>`;
+  const folds = [-1, 1].map((d) => [8, 16, 22].map((o, i) => `<path d="M${cx + d * (sw + o * 0.4)},${s + 40 + i * 18} Q${cx + d * (sw + o)},${bottom - 70} ${cx + d * (sw + o + 2)},${bottom - 4 - (i % 2) * 6}"/>`).join('')).join('');
+  return layer([d], shade(col, -0.12)) + `<g stroke="${shade(col, -0.34)}" stroke-width="1.3" fill="none" stroke-linecap="round" opacity=".75">${folds}</g><g stroke="${shade(col, 0.1)}" stroke-width="1" fill="none" opacity=".5"><path d="M${cx - sw - 6},${s + 30} Q${cx - sw - 11},${bottom - 90} ${cx - sw - 12},${bottom - 30}"/><path d="M${cx + sw + 12},${s + 50} Q${cx + sw + 18},${bottom - 90} ${cx + sw + 20},${bottom - 30}"/></g>`;
 }
 
 function cloakMarks(A: Anchors): string {
@@ -184,9 +197,9 @@ function backFront(G: GearVisuals, A: Anchors): string {
   if (!G.back.some((p) => p.visual === 'rucksack' || p.visual === 'koecher')) return '';
   const { cx, shoulderY: s, sw } = A;
   const straps: string[] = [];
-  if (G.back.some((p) => p.visual === 'rucksack')) straps.push(limb(pt(cx - sw + 10, s - 4), pt(cx - sw + 14, s + 50), 6, 6), limb(pt(cx + sw - 10, s - 4), pt(cx + sw - 14, s + 50), 6, 6));
-  else straps.push(limb(pt(cx + sw - 10, s - 4), pt(cx - A.ww + 2, A.waistY), 6, 6));
-  return layer(straps, '#4f3420', 2.6, false);
+  if (G.back.some((p) => p.visual === 'rucksack')) straps.push(limb(pt(cx - sw + 9, s - 4), pt(cx - sw + 12, s + 34), 4.2, 4.2), limb(pt(cx + sw - 9, s - 4), pt(cx + sw - 12, s + 34), 4.2, 4.2));
+  else straps.push(limb(pt(cx + sw - 10, s - 4), pt(cx - A.ww + 2, A.waistY), 4.6, 4.6));
+  return layer(straps, '#6a4a2e', 2.2, false);
 }
 
 function hairBack(L: Look, A: Anchors): string {
@@ -199,13 +212,25 @@ function hairBack(L: Look, A: Anchors): string {
 }
 
 function legs(L: Look, A: Anchors): string {
-  let out = layer([limb(A.hipL, A.knL, 22, 18), limb(A.knL, A.anL, 18, 13), limb(A.hipR, A.knR, 22, 18), limb(A.knR, A.anR, 18, 13)], L.skin);
-  if (L.pants === 'hose') out += layer([limb(A.hipL, A.knL, 25, 21), limb(A.knL, A.anL, 21, 17), limb(A.hipR, A.knR, 25, 21), limb(A.knR, A.anR, 21, 17)], L.pantsColor);
+  let out = layer([limb(A.hipL, A.knL, 20, 16), limb(A.knL, A.anL, 16, 12), limb(A.hipR, A.knR, 20, 16), limb(A.knR, A.anR, 16, 12)], L.skin);
+  if (L.pants === 'hose') {
+    out += layer([limb(A.hipL, A.knL, 23, 19), limb(A.knL, A.anL, 19, 15), limb(A.hipR, A.knR, 23, 19), limb(A.knR, A.anR, 19, 15)], L.pantsColor);
+    // Falten an Knie und Hüfte, Seitennaht
+    const fc = shade(L.pantsColor, -0.22);
+    out += `<g stroke="${fc}" stroke-width="1.1" fill="none" stroke-linecap="round" opacity=".85">`
+      + [[A.knL, -1], [A.knR, 1]].map(([k, d]) => { const K = k as Pt, D = d as number; return `<path d="M${f(K.x - 6)},${f(K.y - 4)} q6,3 12,0"/><path d="M${f(K.x - 5)},${f(K.y + 3)} q5,2 9,-1"/><path d="M${f(K.x + 7 * D)},${f(K.y - 30)} L${f(K.x + 6.5 * D)},${f(K.y + 30)}" opacity=".5"/>`; }).join('')
+      + `<path d="M${f(A.cx - 3)},${f(A.hipY + 6)} q3,8 0,16" /></g>`;
+  }
   const foot = (an: Pt, dir: number) => `<path d="M${an.x - 8 * dir},${an.y - 4} Q${an.x - 9 * dir},${an.y + 10} ${an.x - 6 * dir},${an.y + 11} L${an.x + 14 * dir},${an.y + 11} Q${an.x + 15 * dir},${an.y + 3} ${an.x + 4 * dir},${an.y - 2}Z"/>`;
   if (L.boots === 'stiefel') {
     const topL = lerp(A.anL, A.knL, 0.6), topR = lerp(A.anR, A.knR, 0.6);
-    out += layer([limb(topL, A.anL, 23, 19), limb(topR, A.anR, 23, 19), foot(A.anL, -1), foot(A.anR, 1)], L.bootsColor);
-    out += `<g stroke="${shade(L.bootsColor, 0.16)}" stroke-width="2.2"><line x1="${topL.x - 10}" y1="${topL.y + 4}" x2="${topL.x + 10}" y2="${topL.y + 4}"/><line x1="${topR.x - 10}" y1="${topR.y + 4}" x2="${topR.x + 10}" y2="${topR.y + 4}"/></g>`;
+    out += layer([limb(topL, A.anL, 21, 17), limb(topR, A.anR, 21, 17), foot(A.anL, -1), foot(A.anR, 1)], L.bootsColor);
+    // Stulpe, Sohle, Knautschfalten
+    const bc = shade(L.bootsColor, -0.25);
+    out += layer([`<path d="M${f(topL.x - 12)},${f(topL.y - 2)} L${f(topL.x + 12)},${f(topL.y - 2)} L${f(topL.x + 11)},${f(topL.y + 8)} L${f(topL.x - 11)},${f(topL.y + 8)}Z"/>`, `<path d="M${f(topR.x - 12)},${f(topR.y - 2)} L${f(topR.x + 12)},${f(topR.y - 2)} L${f(topR.x + 11)},${f(topR.y + 8)} L${f(topR.x - 11)},${f(topR.y + 8)}Z"/>`], shade(L.bootsColor, 0.08), 2.4);
+    out += `<g stroke="${bc}" stroke-width="1.1" fill="none" stroke-linecap="round">`
+      + [A.anL, A.anR].map((an) => `<path d="M${f(an.x - 6)},${f(an.y - 14)} q5,2 11,0"/><path d="M${f(an.x - 5)},${f(an.y - 7)} q4,2 9,0"/>`).join('')
+      + `<path d="M${f(A.anL.x - 16)},${f(A.anL.y + 9)} L${f(A.anL.x + 7)},${f(A.anL.y + 9)}"/><path d="M${f(A.anR.x - 7)},${f(A.anR.y + 9)} L${f(A.anR.x + 16)},${f(A.anR.y + 9)}"/></g>`;
   } else if (L.boots === 'sandalen') {
     out += layer([foot(A.anL, -1), foot(A.anR, 1)], L.skin) + `<g stroke="${L.bootsColor}" stroke-width="2.4" fill="none"><path d="M${A.anL.x - 8},${A.anL.y + 2} l16,4"/><path d="M${A.anR.x + 8},${A.anR.y + 2} l-16,4"/><path d="M${A.anL.x - 6},${A.anL.y + 10} l18,0"/><path d="M${A.anR.x + 6},${A.anR.y + 10} l-18,0"/></g>`;
   } else out += layer([foot(A.anL, -1), foot(A.anR, 1)], L.skin);
@@ -214,12 +239,14 @@ function legs(L: Look, A: Anchors): string {
 
 function torso(L: Look, A: Anchors): string {
   const { cx, shoulderY: s, hipY } = A;
-  let out = layer([`<rect x="${cx - 8}" y="${A.hc + 12}" width="16" height="${s - A.hc - 8}" rx="4"/>`, torsoPath(A)], L.skin);
+  let out = layer([`<rect x="${cx - 6.5}" y="${A.hc + 10}" width="13" height="${s - A.hc - 6}" rx="4"/>`, torsoPath(A)], L.skin);
   if (L.pants === 'rock') out += layer([`<path d="M${cx - A.hw - 2},${hipY - 4} L${cx - A.hw - 14},${hipY + 62} Q${cx},${hipY + 70} ${cx + A.hw + 14},${hipY + 62} L${cx + A.hw + 2},${hipY - 4}Z"/>`], L.pantsColor);
   if (L.shirt !== 'keins') {
     const bottom = L.shirt === 'tunika' ? hipY + 34 : hipY + 8;
     out += layer([torsoPath(A, 1.5, bottom, L.shirt === 'tunika' ? 8 : 0)], L.shirtColor);
-    out += `<path d="M${cx - 9},${s - 8} L${cx},${s + 10} L${cx + 9},${s - 8}" fill="none" stroke="${OUT}" stroke-width="1.8"/>`;
+    out += `<path d="M${cx - 8},${s - 8} L${cx},${s + 12} L${cx + 8},${s - 8}" fill="${shade(L.skin, -0.06)}" stroke="${OUT}" stroke-width="1.3"/>`
+      + `<g stroke="${shade(L.shirtColor, -0.35)}" stroke-width="1" fill="none"><path d="M${cx - 4},${s} L${cx + 3},${s + 4} M${cx + 4},${s} L${cx - 3},${s + 4} M${cx - 2.5},${s + 6} L${cx + 2},${s + 9}"/></g>`
+      + `<g stroke="${shade(L.shirtColor, -0.22)}" stroke-width="1.1" fill="none" stroke-linecap="round" opacity=".8"><path d="M${cx - A.ww + 3},${A.waistY - 26} q4,12 1,24"/><path d="M${cx + A.ww - 3},${A.waistY - 26} q-4,12 -1,24"/><path d="M${cx - 12},${A.waistY - 6} q6,4 10,2"/></g>`;
     if (L.shirt === 'tunika') out += `<path d="M${cx - A.hw - 6},${bottom - 6} Q${cx},${bottom - 2} ${cx + A.hw + 6},${bottom - 6}" fill="none" stroke="${shade(L.shirtColor, -0.25)}" stroke-width="2"/>`;
   }
   return out;
@@ -258,7 +285,7 @@ function armorTorso(p: GearPiece | undefined, A: Anchors, defs: Map<string, stri
       const id = scale ? 'pscale' : 'pchain';
       defs.set(id, scale
         ? `<pattern id="${id}" width="8" height="7" patternUnits="userSpaceOnUse"><path d="M0,0 Q4,8 8,0 M-4,3.5 Q0,11.5 4,3.5 M4,3.5 Q8,11.5 12,3.5" fill="none" stroke="${shade(col, -0.32)}" stroke-width="1.1"/></pattern>`
-        : `<pattern id="${id}" width="6" height="5" patternUnits="userSpaceOnUse"><path d="M0,2.5 a3,2.5 0 0 0 6,0" fill="none" stroke="${STEEL_D}" stroke-width="1"/></pattern>`);
+        : `<pattern id="${id}" width="4.4" height="3.6" patternUnits="userSpaceOnUse"><path d="M0,1.8 a2.2,1.8 0 0 0 4.4,0" fill="none" stroke="${STEEL_D}" stroke-width=".75"/><path d="M-2.2,3.6 a2.2,1.8 0 0 0 4.4,0 M2.2,3.6 a2.2,1.8 0 0 0 4.4,0" fill="none" stroke="${STEEL_D}" stroke-width=".55" opacity=".6"/></pattern>`);
       const long = p.visual === 'kettenpanzer';
       const shapes = [torsoPath(A, 3, long ? hipY + (A.knL.y - hipY) * 0.85 : hipY + 30, long ? 10 : 6)];
       return layer(shapes, col) + `<g fill="url(#${id})">${shapes.join('')}</g>`;
@@ -303,8 +330,13 @@ function armorSleeves(p: GearPiece | undefined, A: Anchors, which: 'L' | 'R'): s
       const shapes = p.visual === 'kettenpanzer' ? [limb(sh, el, 22, 20), limb(el, fore, 20, 18)] : [limb(sh, el, 22, 20)];
       return layer(shapes, col) + `<g fill="url(#${id})">${shapes.join('')}</g>`;
     }
-    case 'platte':
-      return layer([limb(sh, el, 21, 19), limb(el, fore, 18, 16)], STEEL) + layer([`<ellipse cx="${sh.x + (which === 'L' ? -3 : 3)}" cy="${sh.y - 2}" rx="16" ry="13"/>`, `<circle cx="${el.x}" cy="${el.y}" r="8"/>`], STEEL_D) + `<path d="M${sh.x - 12},${sh.y + 2} Q${sh.x},${sh.y - 10} ${sh.x + 12},${sh.y + 2}" fill="none" stroke="${STEEL_L}" stroke-width="1.8"/>`;
+    case 'platte': {
+      const dx = which === 'L' ? -3 : 3;
+      return layer([limb(sh, el, 19, 17), limb(el, fore, 16.5, 15)], STEEL) + layer([`<ellipse cx="${sh.x + dx}" cy="${sh.y - 2}" rx="15" ry="12"/>`, `<circle cx="${el.x}" cy="${el.y}" r="7"/>`], STEEL_D)
+        + `<g fill="none" stroke="${OUT}" stroke-width="1" opacity=".7"><path d="M${sh.x + dx - 14},${sh.y + 3} Q${sh.x + dx},${sh.y - 4} ${sh.x + dx + 14},${sh.y + 3}"/><path d="M${sh.x + dx - 13},${sh.y + 7} Q${sh.x + dx},${sh.y + 1} ${sh.x + dx + 13},${sh.y + 7}"/></g>`
+        + `<path d="M${sh.x + dx - 10},${sh.y - 6} Q${sh.x + dx},${sh.y - 13} ${sh.x + dx + 10},${sh.y - 6}" fill="none" stroke="${STEEL_L}" stroke-width="1.6"/>`
+        + `<g fill="${STEEL_L}" stroke="${OUT}" stroke-width=".5"><circle cx="${sh.x + dx - 9}" cy="${sh.y + 1}" r="1.2"/><circle cx="${sh.x + dx + 9}" cy="${sh.y + 1}" r="1.2"/></g>`;
+    }
     case 'brustplatte':
       return layer([`<ellipse cx="${sh.x + (which === 'L' ? -2 : 2)}" cy="${sh.y - 2}" rx="13" ry="10"/>`], STEEL_D);
     case 'leder':
@@ -317,9 +349,12 @@ function armorSleeves(p: GearPiece | undefined, A: Anchors, which: 'L' | 'R'): s
 
 function arm(L: Look, A: Anchors, which: 'L' | 'R'): string {
   const sh = which === 'L' ? A.shL : A.shR, el = which === 'L' ? A.elL : A.elR, ha = which === 'L' ? A.haL : A.haR;
-  let o = layer([limb(sh, el, 17, 15), limb(el, ha, 15, 12)], L.skin);
+  let o = layer([limb(sh, el, 15, 13), limb(el, ha, 13, 10.5)], L.skin);
   const long = L.shirt === 'hemd' || L.shirt === 'tunika';
-  if (L.shirt !== 'keins') o += layer(long ? [limb(sh, el, 20, 18), limb(el, lerp(ha, el, 0.2), 18, 16)] : [limb(sh, el, 20, 18)], L.shirtColor);
+  if (L.shirt !== 'keins') {
+    o += layer(long ? [limb(sh, el, 18, 16), limb(el, lerp(ha, el, 0.2), 16.5, 15)] : [limb(sh, el, 18, 16)], L.shirtColor);
+    o += `<path d="M${f(el.x - 6)},${f(el.y - 2)} q6,4 12,0" fill="none" stroke="${shade(L.shirtColor, -0.25)}" stroke-width="1.1" opacity=".8"/>`;
+  }
   return o;
 }
 
@@ -327,7 +362,7 @@ function handLayer(L: Look, G: GearVisuals, A: Anchors, which: 'L' | 'R'): strin
   const ha = which === 'L' ? A.haL : A.haR;
   const plate = G.armor?.visual === 'platte';
   const col = plate ? STEEL : G.hands ? G.hands.color ?? LEATHER : L.skin;
-  let o = layer([`<ellipse cx="${ha.x}" cy="${ha.y + 2}" rx="7.5" ry="8.5"/>`], col);
+  let o = layer([`<ellipse cx="${ha.x}" cy="${ha.y + 2}" rx="6.6" ry="7.6"/>`], col);
   if (G.hands && !plate) o += layer([`<rect x="${ha.x - 8}" y="${ha.y - 9}" width="16" height="6" rx="2"/>`], shade(G.hands.color ?? LEATHER, -0.1), 2.4, false);
   const ringIdx = which === 'L' ? 0 : 1;
   const ring = G.rings[ringIdx];
@@ -636,12 +671,13 @@ export function renderAvatar(L: Look, G: GearVisuals, opts: RenderOptions = {}):
   const hairCovered = !!G.head && COVERS_HAIR.has(G.head.visual);
   const isShield = off && ['rundschild', 'wappenschild', 'turmschild'].includes(off.visual);
   const armorPiece = G.armor && G.armor.visual !== '' ? G.armor : undefined;
+  const AH = headAnchors(A);
 
   const parts = [
     opts.ground === false ? '' : `<ellipse cx="100" cy="${A.footY + 2}" rx="58" ry="9" fill="#2b1e14" opacity=".2"/>`,
     fx(ctx, G.cloak, cloakBack(G, A), G.cloak ? cloakMarks(A) : ''),
     backBehind(G, A),
-    hairBack(L, A),
+    headGroup(A, hairBack(L, AH)),
     legs(L, A),
     torso(L, A),
     fx(ctx, armorPiece, armorTorso(armorPiece, A, defs), armorMarks(A)),
@@ -657,11 +693,7 @@ export function renderAvatar(L: Look, G: GearVisuals, opts: RenderOptions = {}):
     handLayer(L, G, A, 'L'),
     handLayer(L, G, A, 'R'),
     off && offFront ? fx(ctx, off, offSvg, isShield ? shieldMarks(A) : '') : '',
-    head(L, A),
-    beardLayer(L, A),
-    hairCovered ? '' : hairFront(L, A),
-    hornsLayer(L, A),
-    fx(ctx, G.head, headgear(G.head, A), headMarks(A)),
+    headGroup(A, head(L, AH) + beardLayer(L, AH) + (hairCovered ? '' : hairFront(L, AH)) + hornsLayer(L, AH) + fx(ctx, G.head, headgear(G.head, AH), headMarks(AH))),
     fx(ctx, G.cloak, cloakFront(G, A)),
   ];
   // Magische Funken an leuchtender Ausrüstung
@@ -671,8 +703,9 @@ export function renderAvatar(L: Look, G: GearVisuals, opts: RenderOptions = {}):
     if (armorPiece?.magic) parts.push(sparkles(A.cx, A.shoulderY + 40, armorPiece.magic, 34));
   }
 
-  const baseDefs = `<linearGradient id="vol" gradientUnits="userSpaceOnUse" x1="40" y1="0" x2="168" y2="0"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".42" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#1a0f05" stop-opacity=".3"/></linearGradient>`
-    + `<filter id="ink" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="4" result="t"/><feDisplacementMap in="SourceGraphic" in2="t" scale="1.6" xChannelSelector="R" yChannelSelector="G"/></filter>`
+  const baseDefs = `<linearGradient id="vol" gradientUnits="userSpaceOnUse" x1="40" y1="0" x2="168" y2="0"><stop offset="0" stop-color="#fff6e0" stop-opacity=".18"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/><stop offset=".75" stop-color="#1a0f05" stop-opacity=".16"/><stop offset="1" stop-color="#1a0f05" stop-opacity=".36"/></linearGradient>`
+    + `<linearGradient id="volv" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="360"><stop offset="0" stop-color="#fff6e0" stop-opacity=".06"/><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#1a0f05" stop-opacity=".18"/></linearGradient>`
+    + `<filter id="ink" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="4" result="t"/><feDisplacementMap in="SourceGraphic" in2="t" scale="1.3" xChannelSelector="R" yChannelSelector="G" result="d"/><feColorMatrix in="d" type="saturate" values=".78" result="m"/><feColorMatrix in="m" type="matrix" values="1.02 0 0 0 .01  0 1 0 0 .005  0 0 .92 0 0  0 0 0 1 0"/></filter>`
     + `<filter id="worn" x="0" y="0" width="100%" height="100%"><feColorMatrix type="saturate" values=".45" result="d"/><feComponentTransfer in="d" result="dk"><feFuncR type="linear" slope=".8"/><feFuncG type="linear" slope=".74"/><feFuncB type="linear" slope=".66"/></feComponentTransfer><feTurbulence type="fractalNoise" baseFrequency=".3" numOctaves="2" seed="7" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 .42 0 0 0 0 .24 0 0 0 0 .1 0 0 0 1.6 -.7" result="rust"/><feComposite in="rust" in2="SourceAlpha" operator="in" result="ri"/><feMerge><feMergeNode in="dk"/><feMergeNode in="ri"/></feMerge></filter>`
     + `<filter id="grey"><feColorMatrix type="saturate" values=".1"/></filter>`
     + `<filter id="poison"><feColorMatrix type="matrix" values=".8 .1 0 0 0  .1 .95 .1 0 .04  0 .1 .7 0 0  0 0 0 1 0"/></filter>`;
@@ -682,9 +715,9 @@ export function renderAvatar(L: Look, G: GearVisuals, opts: RenderOptions = {}):
   if (st.down) body = `<g filter="url(#grey)" opacity=".75">${body}</g>`;
   if (st.invisible) body = `<g opacity=".35">${body}</g>`;
 
-  let vb = '0 -20 200 380';
-  if (opts.crop === 'head') vb = `${A.cx - 36} ${A.hc - 40} 72 72`;
-  if (opts.crop === 'bust') vb = `${A.cx - 62} ${A.hc - 46} 124 124`;
-  const size = opts.size ? ` width="${opts.size}" height="${opts.crop === 'full' || !opts.crop ? Math.round((opts.size * 380) / 200) : opts.size}"` : '';
+  let vb = '5 8 190 352'; // eng um die Figur (Stab- und Hornspitzen bleiben sichtbar)
+  if (opts.crop === 'head') vb = `${f(A.cx - 30)} ${f(A.hc - 33)} 60 60`;
+  if (opts.crop === 'bust') vb = `${f(A.cx - 50)} ${f(A.hc - 36)} 100 100`;
+  const size = opts.size ? ` width="${opts.size}" height="${opts.crop === 'full' || !opts.crop ? Math.round((opts.size * 352) / 190) : opts.size}"` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}"${size}><defs>${baseDefs}${[...defs.values()].join('')}</defs>${body}</svg>`;
 }

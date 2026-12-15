@@ -7,7 +7,7 @@ import { parseChangeFile, evaluateChanges, applyChanges } from './changes';
 import { buildSaveFile, parseSaveFile } from './saveFile';
 import { buildDmSummary } from './summary';
 import type { Campaign } from './types';
-import { effectiveStats, equipItem, detectGear, gearVisuals } from './equipment';
+import { effectiveStats, equipItem, detectGear, gearVisuals, checkProficiency, GEAR_BY_ID } from './equipment';
 import { renderCharacter } from './avatar';
 
 function campaignWithHeroes(): Campaign {
@@ -249,5 +249,47 @@ describe('Ausrüstung', () => {
     const res = applyChanges(c, ev.map((e) => e.change!));
     const kael = res.campaign.characters.find((x) => x.name === 'Kael')!;
     expect(effectiveStats(kael).ac).toBe(18 + 2 + 1 - 1);
+  });
+});
+
+describe('Übung nach Klasse', () => {
+  const make = (cls: string, race = 'Mensch') => buildCharacter({ name: 'X', player: '', race, className: cls, base: suggestedAbilities(CLASSES.find((k) => k.name === cls)!), skills: [], background: '', backstory: '' });
+  it('jede Startausrüstung passt zur Klasse', () => {
+    for (const k of CLASSES) expect(effectiveStats(make(k.name)).warnings.map((w) => w.itemName), k.name).toEqual([]);
+  });
+  it('Druide startet mit Kampfstab und Holzschild', () => {
+    const d = make('Druide');
+    const names = d.inventory.filter((i) => i.equipped).map((i) => i.gearId);
+    expect(names).toContain('kampfstab');
+    expect(names).toContain('rundschild');
+    expect(names).not.toContain('krummsaebel');
+  });
+  it('Druiden lehnen Metall ab, dürfen aber Holzschild', () => {
+    const d = make('Druide');
+    expect(checkProficiency(d, GEAR_BY_ID.rundschild).ok).toBe(true);
+    expect(checkProficiency(d, GEAR_BY_ID.wappenschild).ok).toBe(false);
+    expect(checkProficiency(d, GEAR_BY_ID.kettenhemd).ok).toBe(false);
+    expect(checkProficiency(d, GEAR_BY_ID.langschwert).ok).toBe(false);
+  });
+  it('nicht geübte Waffe: kein Übungsbonus; nicht geübter Schild: Warnung, RK zählt trotzdem', () => {
+    const m = make('Magier');
+    const acBefore = effectiveStats(m).ac;
+    m.inventory.push({ id: 'ls', name: 'Langschwert', description: '', category: 'waffe', quantity: 1, value: 15, rarity: 'gewoehnlich', icon: 'sword', gearId: 'langschwert' });
+    m.inventory.push({ id: 'sh', name: 'Wappenschild', description: '', category: 'ruestung', quantity: 1, value: 10, rarity: 'gewoehnlich', icon: 'shield', gearId: 'wappenschild' });
+    const notes = [...equipItem(m, 'ls'), ...equipItem(m, 'sh')];
+    expect(notes.some((n) => n.includes('nicht geübt'))).toBe(true);
+    const st = effectiveStats(m);
+    const atk = st.attacks.find((a) => a.name === 'Langschwert')!;
+    expect(atk.proficient).toBe(false);
+    expect(atk.bonus).toBe(0 + 0); // STÄ-Mod 0 (Standardwerte Magier), kein Übungsbonus
+    expect(st.armorPenalty).toBe(true);
+    expect(st.ac).toBe(acBefore + 2);
+    expect(st.warnings.length).toBe(2);
+  });
+  it('Kämpfer ist mit allem geübt, selbst eingetragene Klassen auch', () => {
+    const k = make('Kämpfer');
+    expect(['platte', 'zweihaender', 'turmschild', 'langbogen'].every((id) => checkProficiency(k, GEAR_BY_ID[id]).ok)).toBe(true);
+    const custom = { ...make('Kämpfer'), className: 'Hexenjäger' };
+    expect(checkProficiency(custom, GEAR_BY_ID.platte).ok).toBe(true);
   });
 });

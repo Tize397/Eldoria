@@ -289,6 +289,7 @@ function ValuesTab({ ch, set }: { ch: Character; set: SetFn }) {
             <Field label="Init.-Bonus extra"><NumberInput value={ch.initiativeMisc} min={-10} max={20} onChange={(v) => set((d) => { d.initiativeMisc = v; })} ariaLabel="Zusätzlicher Initiativebonus" compact /></Field>
           </div>
           {stats.stealthDisadv && <p className="mt-2 text-xs text-gold-400">Die Rüstung gibt Nachteil auf Heimlichkeit.</p>}
+          <ProfWarnings stats={stats} />
           <div className="mt-4 grid grid-cols-3 gap-2">
             <button onClick={() => roller(`W20${fmtMod(initiative(ch))}`, { label: 'Initiative', roller: ch.name })}><StatPill icon={null} label="Initiative" value={fmtMod(initiative(ch))} /></button>
             <StatPill icon={null} label="Übungsbonus" value={`+${proficiencyBonus(ch.level)}`} />
@@ -380,7 +381,8 @@ function AttacksTab({ ch, set }: { ch: Character; set: SetFn }) {
   const roller = useRoller();
   const add = () => set((d) => { d.attacks.push({ id: uid(), name: 'Neuer Angriff', ability: 'str', proficient: true, bonusExtra: 0, damage: '1W6', damageType: 'Hieb', notes: '' }); });
   const upd = (aid: string, fn: (a: Attack) => void) => set((d) => { const a = d.attacks.find((x) => x.id === aid); if (a) fn(a); });
-  const derived = effectiveStats(ch).attacks;
+  const stats = effectiveStats(ch);
+  const derived = stats.attacks;
   return (
     <div className="space-y-4">
     <Card title="Angriffe aus der Ausrüstung" actions={<span className="text-xs text-parchment-200/50">automatisch</span>}>
@@ -392,7 +394,7 @@ function AttacksTab({ ch, set }: { ch: Character; set: SetFn }) {
               <div className="font-medium">{a.name} {a.damaged && <Badge tone="red">beschädigt</Badge>}</div>
               <div className="text-xs text-parchment-200/55">{ABILITY_LABELS[a.ability].short} · {a.damageType}{a.notes ? ` · ${a.notes}` : ''}</div>
             </div>
-            <button className="btn-primary !px-3" onClick={() => roller(`W20${fmtMod(a.bonus)}`, { label: `Angriff: ${a.name}`, roller: ch.name })} data-testid="attack-roll">Angriff {fmtMod(a.bonus)}</button>
+            <button className="btn-primary !px-3" onClick={() => roller(`W20${fmtMod(a.bonus)}`, { label: `Angriff: ${a.name}${stats.armorPenalty ? ' (Nachteil: Rüstung/Schild nicht geübt)' : ''}`, roller: ch.name, mode: stats.armorPenalty ? 'nachteil' : 'normal' })} data-testid="attack-roll">Angriff {fmtMod(a.bonus)}</button>
             <button className="btn-secondary !px-3" onClick={() => roller(fmtDamage(a), { label: `Schaden: ${a.name}`, roller: ch.name })}>Schaden {fmtDamage(a)}</button>
           </div>
         ))}
@@ -577,13 +579,14 @@ function LookTab({ ch, set, onInventory }: { ch: Character; set: SetFn; onInvent
       </div>
       <div className="space-y-4">
         <Card title="Angelegte Ausrüstung" actions={<button className="btn-secondary !min-h-[36px]" onClick={onInventory}><Backpack size={15} /> Inventar</button>}>
+          <ProfWarnings stats={stats} />
           <p className="mb-3 flex items-start gap-2 text-xs text-parchment-200/60"><Info size={14} className="mt-0.5 shrink-0" /> Die Figur zeigt genau, was im Inventar angelegt ist. Ablegen, Übergeben, Verkaufen oder Verlieren lässt den Gegenstand sofort verschwinden.</p>
           {equipped.length === 0 ? <p className="text-sm text-parchment-200/50">Nichts angelegt.</p> : (
             <ul className="space-y-2" data-testid="equipped-list">
               {equipped.map((i) => (
                 <li key={i.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-gold-700/20 bg-ink-950/40 px-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-sm"><span className="font-medium">{i.name}</span><ItemBadges item={i} /></div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-sm"><span className="font-medium">{i.name}</span><ItemBadges item={i} ch={ch} /></div>
                     <div className="text-xs text-parchment-200/50">{(() => { const sl = SLOT_LABELS[i.slotUsed ?? gearOf(i)!.slot]; const sum = gearSummary(gearOf(i)!).split(' · ').filter((x) => x !== sl).join(' · '); return sum || gearOf(i)!.description || '—'; })()}</div>
                   </div>
                   <select className="input !min-h-[36px] !w-auto text-xs" value={i.condition ?? 'intakt'} onChange={(e) => setCondition(ch.id, i.id, e.target.value as ItemCondition)} aria-label={`Zustand ${i.name}`}>
@@ -597,6 +600,19 @@ function LookTab({ ch, set, onInventory }: { ch: Character; set: SetFn; onInvent
         </Card>
         <Card title="Aussehen"><AppearanceEditor value={ch.appearance} onChange={(a) => set((d) => { d.appearance = a; })} /></Card>
       </div>
+    </div>
+  );
+}
+
+/** Hinweis auf angelegte Ausrüstung, mit der die Klasse nicht geübt ist (Regelvariante: erlaubt, aber mit Nachteilen). */
+function ProfWarnings({ stats }: { stats: ReturnType<typeof effectiveStats> }) {
+  if (!stats.warnings.length) return null;
+  return (
+    <div className="mb-3 mt-3 rounded-xl border border-blood-500/50 bg-blood-600/15 p-3 text-sm" role="alert" data-testid="prof-warnings">
+      <div className="mb-1 font-semibold text-blood-400">Nicht geübte Ausrüstung</div>
+      <ul className="space-y-1 text-parchment-100/90">
+        {stats.warnings.map((w) => <li key={w.itemId}><b>{w.itemName}:</b> {w.reason} – {w.effect}.</li>)}
+      </ul>
     </div>
   );
 }

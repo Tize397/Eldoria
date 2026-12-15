@@ -23,6 +23,7 @@ function charBlock(c: Character): string {
     `Attribute: ${abil}`,
     `Rettungswürfe geübt: ${c.savingThrows.map((s) => ABILITY_LABELS[s].short).join(', ') || '–'}`,
   ];
+  if (st.warnings.length) lines.push(`Nicht geübt: ${st.warnings.map((w) => `${w.itemName} (${w.effect})`).join('; ')}`);
   const atk = [...st.attacks.map((a) => `${a.name} ${fmtMod(a.bonus)} (${fmtDamage(a)} ${a.damageType})`), ...c.attacks.map((a) => `${a.name} ${fmtMod(attackBonus(c, a.ability, a.proficient, a.bonusExtra))} (${a.damage} ${a.damageType})`)];
   if (atk.length) lines.push(`Angriffe: ${atk.join('; ')}`);
   if (st.stealthDisadv) lines.push('Rüstung: Nachteil auf Heimlichkeit');

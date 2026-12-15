@@ -17,7 +17,7 @@ export interface GearDef {
   description: string;
   armor?: { base: number; dexMax?: number; strReq?: number; stealthDisadv?: boolean; type: 'leicht' | 'mittel' | 'schwer' | 'kleidung' };
   shield?: number;
-  weapon?: { damage: string; type: string; finesse?: boolean; ranged?: boolean; twoHanded?: boolean; light?: boolean; versatile?: string; range?: string; focus?: boolean };
+  weapon?: { damage: string; type: string; finesse?: boolean; ranged?: boolean; twoHanded?: boolean; light?: boolean; versatile?: string; range?: string; focus?: boolean; group?: 'einfach' | 'kriegs' };
   acBonus?: number;
   saveBonus?: number;
   colorable?: boolean;
@@ -39,28 +39,28 @@ export const GEAR: GearDef[] = [
   A('platte', 'Plattenrüstung', 'platte', ['plattenrüstung', 'plattenpanzer', 'ritterrüstung', 'vollplatte', 'platte'], { base: 18, type: 'schwer', strReq: 15, stealthDisadv: true }, 1500, 32.5, 'Schwere Rüstung: RK 18. Stärke 15 nötig, sonst −3 m Bewegung.'),
   A('robe', 'Robe', 'robe', ['robe', 'gewand', 'kutte', 'ornat'], { base: 10, type: 'kleidung' }, 1, 2, 'Keine Rüstung: RK 10 + GES.'),
   // Schilde
-  { id: 'rundschild', name: 'Rundschild', category: 'ruestung', slot: 'offHand', visual: 'rundschild', keywords: ['rundschild', 'holzschild'], shield: 2, value: 10, weight: 3, description: 'Schild: +2 RK.', colorable: true },
+  { id: 'rundschild', name: 'Holzschild', category: 'ruestung', slot: 'offHand', visual: 'rundschild', keywords: ['rundschild', 'holzschild'], shield: 2, value: 10, weight: 3, description: 'Runder Holzschild: +2 RK. Auch für Druiden geeignet.', colorable: true },
   { id: 'wappenschild', name: 'Wappenschild', category: 'ruestung', slot: 'offHand', visual: 'wappenschild', keywords: ['wappenschild', 'kampfschild', 'schild'], shield: 2, value: 10, weight: 3, description: 'Schild: +2 RK.', colorable: true },
   { id: 'turmschild', name: 'Turmschild', category: 'ruestung', slot: 'offHand', visual: 'turmschild', keywords: ['turmschild', 'setzschild', 'pavese'], shield: 2, value: 20, weight: 7, description: 'Schild: +2 RK.', colorable: true },
   // Waffen (SRD 5.1)
-  W('dolch', 'Dolch', 'dolch', ['dolch', 'messer'], { damage: '1W4', type: 'Stich', finesse: true, light: true, range: 'Wurf 6/18 m' }, 2, 0.5),
-  W('kurzschwert', 'Kurzschwert', 'kurzschwert', ['kurzschwert'], { damage: '1W6', type: 'Stich', finesse: true, light: true }, 10, 1),
-  W('langschwert', 'Langschwert', 'langschwert', ['langschwert', 'schwert', 'klinge'], { damage: '1W8', type: 'Hieb', versatile: '1W10' }, 15, 1.5),
-  W('zweihaender', 'Zweihänder', 'zweihaender', ['zweihänder', 'großschwert', 'bihänder'], { damage: '2W6', type: 'Hieb', twoHanded: true }, 50, 3),
-  W('rapier', 'Rapier', 'rapier', ['rapier', 'degen', 'florett'], { damage: '1W8', type: 'Stich', finesse: true }, 25, 1),
-  W('krummsaebel', 'Krummsäbel', 'krummsaebel', ['krummsäbel', 'säbel', 'scimitar'], { damage: '1W6', type: 'Hieb', finesse: true, light: true }, 25, 1.5),
-  W('handaxt', 'Handaxt', 'axt', ['handaxt', 'beil'], { damage: '1W6', type: 'Hieb', light: true, range: 'Wurf 6/18 m' }, 5, 1),
-  W('streitaxt', 'Streitaxt', 'axt', ['streitaxt', 'kriegsaxt', 'axt'], { damage: '1W8', type: 'Hieb', versatile: '1W10' }, 10, 2),
-  W('zweihandaxt', 'Zweihandaxt', 'streitaxt', ['zweihandaxt', 'doppelaxt', 'große axt'], { damage: '1W12', type: 'Hieb', twoHanded: true }, 30, 3.5),
-  W('kriegshammer', 'Kriegshammer', 'kriegshammer', ['kriegshammer', 'hammer'], { damage: '1W8', type: 'Wucht', versatile: '1W10' }, 15, 1),
-  W('streitkolben', 'Streitkolben', 'streitkolben', ['streitkolben', 'morgenstern', 'keule'], { damage: '1W6', type: 'Wucht' }, 5, 2),
-  W('speer', 'Speer', 'speer', ['speer', 'lanze', 'wurfspeer'], { damage: '1W6', type: 'Stich', versatile: '1W8', range: 'Wurf 6/18 m' }, 1, 1.5),
-  W('hellebarde', 'Hellebarde', 'hellebarde', ['hellebarde', 'glefe', 'stangenwaffe'], { damage: '1W10', type: 'Hieb', twoHanded: true, range: 'Reichweite 3 m' }, 20, 3),
-  W('kampfstab', 'Kampfstab', 'stab', ['kampfstab', 'stab', 'wanderstab'], { damage: '1W6', type: 'Wucht', versatile: '1W8' }, 0.2, 2),
+  W('dolch', 'Dolch', 'dolch', ['dolch', 'messer'], { group: 'einfach', damage: '1W4', type: 'Stich', finesse: true, light: true, range: 'Wurf 6/18 m' }, 2, 0.5),
+  W('kurzschwert', 'Kurzschwert', 'kurzschwert', ['kurzschwert'], { group: 'kriegs', damage: '1W6', type: 'Stich', finesse: true, light: true }, 10, 1),
+  W('langschwert', 'Langschwert', 'langschwert', ['langschwert', 'schwert', 'klinge'], { group: 'kriegs', damage: '1W8', type: 'Hieb', versatile: '1W10' }, 15, 1.5),
+  W('zweihaender', 'Zweihänder', 'zweihaender', ['zweihänder', 'großschwert', 'bihänder'], { group: 'kriegs', damage: '2W6', type: 'Hieb', twoHanded: true }, 50, 3),
+  W('rapier', 'Rapier', 'rapier', ['rapier', 'degen', 'florett'], { group: 'kriegs', damage: '1W8', type: 'Stich', finesse: true }, 25, 1),
+  W('krummsaebel', 'Krummsäbel', 'krummsaebel', ['krummsäbel', 'säbel', 'scimitar'], { group: 'kriegs', damage: '1W6', type: 'Hieb', finesse: true, light: true }, 25, 1.5),
+  W('handaxt', 'Handaxt', 'axt', ['handaxt', 'beil'], { group: 'einfach', damage: '1W6', type: 'Hieb', light: true, range: 'Wurf 6/18 m' }, 5, 1),
+  W('streitaxt', 'Streitaxt', 'axt', ['streitaxt', 'kriegsaxt', 'axt'], { group: 'kriegs', damage: '1W8', type: 'Hieb', versatile: '1W10' }, 10, 2),
+  W('zweihandaxt', 'Zweihandaxt', 'streitaxt', ['zweihandaxt', 'doppelaxt', 'große axt'], { group: 'kriegs', damage: '1W12', type: 'Hieb', twoHanded: true }, 30, 3.5),
+  W('kriegshammer', 'Kriegshammer', 'kriegshammer', ['kriegshammer', 'hammer'], { group: 'kriegs', damage: '1W8', type: 'Wucht', versatile: '1W10' }, 15, 1),
+  W('streitkolben', 'Streitkolben', 'streitkolben', ['streitkolben', 'morgenstern', 'keule'], { group: 'einfach', damage: '1W6', type: 'Wucht' }, 5, 2),
+  W('speer', 'Speer', 'speer', ['speer', 'lanze', 'wurfspeer'], { group: 'einfach', damage: '1W6', type: 'Stich', versatile: '1W8', range: 'Wurf 6/18 m' }, 1, 1.5),
+  W('hellebarde', 'Hellebarde', 'hellebarde', ['hellebarde', 'glefe', 'stangenwaffe'], { group: 'kriegs', damage: '1W10', type: 'Hieb', twoHanded: true, range: 'Reichweite 3 m' }, 20, 3),
+  W('kampfstab', 'Kampfstab', 'stab', ['kampfstab', 'stab', 'wanderstab'], { group: 'einfach', damage: '1W6', type: 'Wucht', versatile: '1W8' }, 0.2, 2),
   W('zauberstab', 'Zauberstab', 'zauberstab', ['zauberstab', 'magierstab des', 'zauberrute'], { damage: '', type: '', focus: true }, 10, 0.5),
-  W('kurzbogen', 'Kurzbogen', 'bogen', ['kurzbogen'], { damage: '1W6', type: 'Stich', ranged: true, twoHanded: true, range: '24/96 m' }, 25, 1),
-  W('langbogen', 'Langbogen', 'bogen', ['langbogen', 'bogen'], { damage: '1W8', type: 'Stich', ranged: true, twoHanded: true, range: '45/180 m' }, 50, 1),
-  W('armbrust', 'Leichte Armbrust', 'armbrust', ['armbrust'], { damage: '1W8', type: 'Stich', ranged: true, twoHanded: true, range: '24/96 m' }, 25, 2.5),
+  W('kurzbogen', 'Kurzbogen', 'bogen', ['kurzbogen'], { group: 'einfach', damage: '1W6', type: 'Stich', ranged: true, twoHanded: true, range: '24/96 m' }, 25, 1),
+  W('langbogen', 'Langbogen', 'bogen', ['langbogen', 'bogen'], { group: 'kriegs', damage: '1W8', type: 'Stich', ranged: true, twoHanded: true, range: '45/180 m' }, 50, 1),
+  W('armbrust', 'Leichte Armbrust', 'armbrust', ['armbrust'], { group: 'einfach', damage: '1W8', type: 'Stich', ranged: true, twoHanded: true, range: '24/96 m' }, 25, 2.5),
   // Nebenhand
   X('buch', 'Zauberbuch', 'offHand', 'buch', ['zauberbuch', 'buch', 'foliant', 'grimoire'], { category: 'magisch' }),
   X('fackel', 'Fackel', 'offHand', 'fackel', ['fackel']),
@@ -204,6 +204,8 @@ export function equipItem(c: Character, itemId: string): string[] {
     c.inventory.push(single);
   }
   if (g.armor?.strReq && c.abilities.str < g.armor.strReq) notes.push(`Stärke ${c.abilities.str} < ${g.armor.strReq}: Bewegung −3 m.`);
+  const chk = checkProficiency(c, g);
+  if (!chk.ok) notes.push(`⚠ ${chk.reason} – ${chk.effect}.`);
   return notes;
 }
 
@@ -215,7 +217,54 @@ export function unequipItem(c: Character, itemId: string) {
 // ---------- Werte aus der Ausrüstung ----------
 
 export interface AcPart { label: string; value: number }
-export interface DerivedAttack { id: string; name: string; bonus: number; damage: string; damageMod: number; damageType: string; notes: string; ability: Ability; damaged: boolean }
+export interface DerivedAttack { id: string; name: string; bonus: number; damage: string; damageMod: number; damageType: string; notes: string; ability: Ability; damaged: boolean; proficient: boolean }
+
+// ---------- Übung (Proficiency) nach SRD 5.1 ----------
+
+type ArmorType = 'leicht' | 'mittel' | 'schwer';
+interface ClassProf { armor: ArmorType[]; shield: boolean; weapons: ('einfach' | 'kriegs')[]; extra: string[]; noMetal?: boolean }
+
+/** Welche Klasse was beherrscht. Unbekannte (selbst eingetragene) Klassen gelten als in allem geübt. */
+export const CLASS_PROFICIENCY: Record<string, ClassProf> = {
+  Barbar: { armor: ['leicht', 'mittel'], shield: true, weapons: ['einfach', 'kriegs'], extra: [] },
+  Barde: { armor: ['leicht'], shield: false, weapons: ['einfach'], extra: ['langschwert', 'rapier', 'kurzschwert'] },
+  Druide: { armor: ['leicht', 'mittel'], shield: true, weapons: [], extra: ['dolch', 'streitkolben', 'kampfstab', 'krummsaebel', 'speer'], noMetal: true },
+  Hexenmeister: { armor: ['leicht'], shield: false, weapons: ['einfach'], extra: [] },
+  Kämpfer: { armor: ['leicht', 'mittel', 'schwer'], shield: true, weapons: ['einfach', 'kriegs'], extra: [] },
+  Kleriker: { armor: ['leicht', 'mittel'], shield: true, weapons: ['einfach'], extra: [] },
+  Magier: { armor: [], shield: false, weapons: [], extra: ['dolch', 'kampfstab', 'armbrust'] },
+  Mönch: { armor: [], shield: false, weapons: ['einfach'], extra: ['kurzschwert'] },
+  Paladin: { armor: ['leicht', 'mittel', 'schwer'], shield: true, weapons: ['einfach', 'kriegs'], extra: [] },
+  Schurke: { armor: ['leicht'], shield: false, weapons: ['einfach'], extra: ['langschwert', 'rapier', 'kurzschwert'] },
+  Waldläufer: { armor: ['leicht', 'mittel'], shield: true, weapons: ['einfach', 'kriegs'], extra: [] },
+  Zauberer: { armor: [], shield: false, weapons: [], extra: ['dolch', 'kampfstab', 'armbrust'] },
+};
+
+/** Gegenstände mit Metall (Druiden lehnen sie ab). */
+const METAL = new Set(['beschlagen', 'kettenhemd', 'schuppen', 'brustplatte', 'kettenpanzer', 'platte', 'wappenschild', 'turmschild']);
+
+export interface ProfCheck { ok: boolean; reason?: string; effect?: string }
+
+const ARMOR_EFFECT = 'Nachteil auf Angriffe sowie STÄ- und GES-Proben und -Rettungswürfe, kein Zauberwirken';
+
+/** Prüft, ob ein Charakter mit einem Ausrüstungsteil geübt ist. */
+export function checkProficiency(c: Character, g: GearDef): ProfCheck {
+  const p = CLASS_PROFICIENCY[c.className];
+  if (!p) return { ok: true };
+  if (p.noMetal && METAL.has(g.id)) return { ok: false, reason: `Druiden tragen kein Metall`, effect: g.weapon ? 'kein Übungsbonus' : ARMOR_EFFECT };
+  if (g.armor) {
+    if (g.armor.type === 'kleidung' || p.armor.includes(g.armor.type)) return { ok: true };
+    return { ok: false, reason: `${c.className}: nicht geübt mit ${g.armor.type === 'leicht' ? 'leichter' : g.armor.type === 'mittel' ? 'mittelschwerer' : 'schwerer'} Rüstung`, effect: ARMOR_EFFECT };
+  }
+  if (g.shield) return p.shield ? { ok: true } : { ok: false, reason: `${c.className}: nicht geübt mit Schilden`, effect: ARMOR_EFFECT };
+  if (g.weapon && !g.weapon.focus) {
+    if (p.extra.includes(g.id) || (g.weapon.group && p.weapons.includes(g.weapon.group))) return { ok: true };
+    return { ok: false, reason: `${c.className}: nicht geübt mit ${g.name}`, effect: 'kein Übungsbonus auf den Angriff' };
+  }
+  return { ok: true };
+}
+
+export interface ProfWarning { itemId: string; itemName: string; reason: string; effect: string }
 
 export interface EffectiveStats {
   ac: number;
@@ -228,6 +277,10 @@ export interface EffectiveStats {
   attacks: DerivedAttack[];
   hasArmor: boolean;
   hasShield: boolean;
+  /** Angelegte Teile, mit denen der Charakter nicht geübt ist (Regelvariante A: erlaubt, aber mit Nachteilen). */
+  warnings: ProfWarning[];
+  /** Nicht geübte Rüstung/Schild: Nachteil auf Angriffe, kein Zauberwirken */
+  armorPenalty: boolean;
 }
 
 export function effectiveStats(c: Character): EffectiveStats {
@@ -284,24 +337,32 @@ export function effectiveStats(c: Character): EffectiveStats {
     const magic = i.magicBonus ?? 0;
     const pen = dmgPenalty(i);
     const offHand = i.slotUsed === 'offHand';
+    const proficient = checkProficiency(c, g).ok;
     const twoHandedUse = !!w.versatile && !active.some((x) => x !== i && (x.slotUsed === 'offHand'));
-    const notes = [w.range, w.finesse ? 'Finesse' : '', w.light ? 'leicht' : '', w.twoHanded ? 'zweihändig' : '', twoHandedUse ? `beidhändig ${w.versatile}` : '', offHand ? 'Nebenhand: kein Attributsbonus auf Schaden' : '', pen ? 'beschädigt: −1' : ''].filter(Boolean).join(' · ');
+    const notes = [w.range, w.finesse ? 'Finesse' : '', w.light ? 'leicht' : '', w.twoHanded ? 'zweihändig' : '', twoHandedUse ? `beidhändig ${w.versatile}` : '', offHand ? 'Nebenhand: kein Attributsbonus auf Schaden' : '', pen ? 'beschädigt: −1' : '', proficient ? '' : 'nicht geübt: kein Übungsbonus'].filter(Boolean).join(' · ');
     attacks.push({
       id: i.id,
       name: i.name,
       ability,
-      bonus: mod + prof + magic - pen,
+      bonus: mod + (proficient ? prof : 0) + magic - pen,
       damage: twoHandedUse ? w.versatile! : w.damage,
       damageMod: (offHand ? Math.min(0, mod) : mod) + magic - pen,
       damageType: w.type,
       notes,
       damaged: !!pen,
+      proficient,
     });
   });
 
   const saveBonus = active.reduce((s, i) => s + (gearOf(i)!.saveBonus ?? 0), 0);
   const stealthDisadv = !!(armorItem && armor?.stealthDisadv);
   const acAuto = c.acMode !== 'manuell';
+  const warnings: ProfWarning[] = [];
+  active.forEach((i) => {
+    const chk = checkProficiency(c, gearOf(i)!);
+    if (!chk.ok) warnings.push({ itemId: i.id, itemName: i.name, reason: chk.reason!, effect: chk.effect! });
+  });
+  const armorPenalty = active.some((i) => { const g = gearOf(i)!; return (g.armor || g.shield) && !checkProficiency(c, g).ok; });
   return {
     ac: acAuto ? autoAc : c.ac,
     acParts: acAuto ? parts : [{ label: 'Manuell festgelegt', value: c.ac }],
@@ -313,6 +374,8 @@ export function effectiveStats(c: Character): EffectiveStats {
     attacks,
     hasArmor: !!realArmor,
     hasShield: !!shieldItem,
+    warnings,
+    armorPenalty,
   };
 }
 
