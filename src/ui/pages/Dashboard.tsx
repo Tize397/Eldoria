@@ -1,26 +1,30 @@
 // Spieltisch: alles auf einen Blick. Jeder Bereich zeigt zuerst nur das Wichtigste;
 // Antippen klappt Details auf. Was aufgeklappt ist, merkt sich die App (pro Browser).
 import { useState, type ReactNode } from 'react';
-import { MapPin, BookOpen, ScrollText, Coins, Plus, Minus, Trash2, Copy, UserPlus, Flag, Package, ChevronDown, Swords, Dices, Shield, Zap, Footprints, Sparkles, Map as MapIcon, ChevronsUp, ExternalLink, Skull } from 'lucide-react';
+import { MapPin, BookOpen, ScrollText, Coins, Plus, Minus, Trash2, Copy, UserPlus, Flag, Package, ChevronDown, Swords, Dices, Shield, Zap, Footprints, Sparkles, Map as MapIcon, ChevronsUp, ExternalLink, Skull, Star } from 'lucide-react';
 import { create } from 'zustand';
-import type { Character, MapMarker } from '../../core/types';
+import { litForHeroes } from '../../core/tactics';
+import type { Character, CombatUnit, MapMarker } from '../../core/types';
 import { useCampaign, useUpdate, useToast, useDm } from '../../state/store';
 import { Badge, ConfirmButton, EmptyState, cn, copyText, formatDate } from '../components';
 import { HpControl, DeleteHeroButton } from '../shared';
 import { HeroPortrait } from '../figure';
 import { uid } from '../../core/id';
 import { changeGold } from '../../state/actions';
+import { setHeroPoint } from '../../state/world';
 import { effectiveStats, SLOT_LABELS, gearOf, fmtDamage } from '../../core/equipment';
-import { ABILITY_LABELS, abilityMod, fmtMod, initiative, MARKER_LABELS, deathState, DEATH_LABELS, spellSaveDc, spellAttackBonus } from '../../core/rules';
+import { ABILITY_LABELS, abilityMod, fmtMod, initiative, MARKER_LABELS, deathState, DEATH_LABELS, levelForXp, spellSaveDc, spellAttackBonus } from '../../core/rules';
 import { ABILITIES } from '../../core/types';
 import { RasterLayer } from '../maps/PanZoom';
 import { WorldArt, ParchmentArt } from '../maps/WorldArt';
 import { MarkerGlyph, PartyGlyph } from '../maps/Glyphs';
 import { TerrainLayer } from '../combat/terrain';
-import { turnOrder, unitStats } from '../../state/combat';
+import { activeUnit, clearCombatStates, turnOrder, unitStats } from '../../state/combat';
 import { cellName, colName } from '../../core/grid';
 import { RollBreakdown, useRoller } from '../RollOverlay';
 import { ProbeAssistant } from '../probe';
+import { ClockList, ClockFace, Recap, RecapButton, TimeLine, useRecap, WeatherIcon, WorldControls } from '../world';
+import { LevelUpDialog } from '../levelup';
 
 // ---------- Aufklapp-Zustand (bleibt im Browser gespeichert) ----------
 const OPEN_KEY = 'eldoria-spieltisch-offen';
@@ -55,6 +59,7 @@ function Panel({ id, icon, title, summary, children, details, actions, className
 export function Dashboard() {
   const c = useCampaign();
   const toast = useToast();
+  const [recap, setRecap] = useRecap();
   const closeAll = useOpen((s) => s.closeAll);
   const anyOpen = useOpen((s) => Object.values(s.open).some(Boolean));
   const world = c.maps.find((m) => m.id === c.activeWorldMapId) ?? c.maps[0];
@@ -78,13 +83,17 @@ export function Dashboard() {
             <a href={`#/karten/${world.id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-parchment-900 underline decoration-parchment-700/40 underline-offset-4" data-testid="current-location">
               <MapPin size={15} /> {location ? location.name : 'Unterwegs'}
             </a>
+            <div className="mt-1 text-sm text-parchment-700"><TimeLine /></div>
           </div>
           <div className="flex flex-wrap gap-2">
             {anyOpen && <button className="btn !min-h-[38px] border border-parchment-700/40 bg-parchment-900/10 px-3 text-sm text-parchment-900 hover:bg-parchment-900/20" onClick={closeAll} data-testid="close-all"><ChevronsUp size={15} /> Alles zuklappen</button>}
+            <RecapButton onClick={() => setRecap(true)} />
             <button className="btn !min-h-[38px] border border-parchment-700/40 bg-parchment-900/10 px-3 text-sm text-parchment-900 hover:bg-parchment-900/20" onClick={copySummary}><Copy size={15} /> Spielstand für Claude kopieren</button>
           </div>
         </div>
       </div>
+
+      <Recap open={recap} onClose={() => setRecap(false)} />
 
       {c.combat && <CombatPanel />}
 
@@ -94,6 +103,7 @@ export function Dashboard() {
           <QuestsPanel />
         </div>
         <div className="space-y-4 lg:col-span-5">
+          <WorldPanel />
           <MapPanel />
           <DicePanel />
         </div>
@@ -104,6 +114,21 @@ export function Dashboard() {
         <TasksPanel />
       </div>
     </div>
+  );
+}
+
+// ---------- Zeit und Bedrohung ----------
+
+function WorldPanel() {
+  const c = useCampaign();
+  const dm = useDm();
+  const clocks = c.clocks.filter((k) => dm || k.visible);
+  return (
+    <Panel id="welt" icon={<WeatherIcon c={c} size={15} />} title="Zeit & Lager" summary={c.light ? `${c.light.kind} brennt` : undefined}
+      details={<div><div className="label">Uhren</div><ClockList /></div>}>
+      <WorldControls />
+      {clocks.length > 0 && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">{clocks.map((k) => <span key={k.id} className="flex items-center gap-2 text-xs text-parchment-200/75" title={k.description}><ClockFace k={k} size={30} /> {k.name}</span>)}</div>}
+    </Panel>
   );
 }
 
@@ -124,8 +149,11 @@ function HeroTile({ ch }: { ch: Character }) {
   const roller = useRoller();
   const ds = deathState(ch);
   const equipped = ch.inventory.filter((i) => i.equipped && gearOf(i));
+  const [lvl, setLvl] = useState(false);
+  const canLevel = levelForXp(ch.xp) > ch.level;
   const details = (
     <div className="space-y-3 text-sm">
+      {(ch.goal || ch.flaw || ch.bond) && <div className="font-serif text-[15px] leading-snug text-parchment-200/85">{ch.goal && <p><b>Ziel:</b> {ch.goal}</p>}{ch.flaw && <p><b>Schwäche:</b> {ch.flaw}</p>}{ch.bond && <p><b>Bindung:</b> {ch.bond}</p>}</div>}
       <div className="grid grid-cols-6 gap-1">
         {ABILITIES.map((a) => (
           <button key={a} className="rounded-lg border border-gold-700/25 bg-ink-950/50 py-1 text-center" onClick={() => roller(`W20${fmtMod(abilityMod(ch.abilities[a]))}`, { label: `${ABILITY_LABELS[a].long}-Probe`, roller: ch.name })} title={`${ABILITY_LABELS[a].long}-Probe würfeln`}>
@@ -167,6 +195,11 @@ function HeroTile({ ch }: { ch: Character }) {
           <button className="btn-icon !h-9 !w-9 shrink-0" onClick={() => toggle(key)} aria-expanded={open} aria-label={`${ch.name}: Details ${open ? 'zuklappen' : 'aufklappen'}`} data-testid="toggle-hero"><ChevronDown size={16} className={cn('transition', open && 'rotate-180')} /></button>
         </div>
         <div className="mt-2"><HpControl ch={ch} /></div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <button className={cn('chip', ch.heroPoint ? 'border-gold-400 bg-gold-500/15 text-gold-300' : 'border-gold-700/25 text-parchment-200/40')} onClick={() => setHeroPoint(ch.id, !ch.heroPoint)} aria-pressed={ch.heroPoint} title="Heldenmut: einmal Vorteil auf einen Wurf. Neu bei einer langen Rast oder für gutes Rollenspiel." data-testid="hero-point-chip"><Star size={12} /> Heldenmut</button>
+          {canLevel && <button className="btn-primary !min-h-[36px] !px-3 text-xs" onClick={() => setLvl(true)} data-testid="levelup-open">Aufstieg auf Stufe {ch.level + 1}</button>}
+        </div>
+        {lvl && <LevelUpDialog ch={ch} onClose={() => setLvl(false)} />}
       </div>
       {open && <div className="border-t border-gold-700/15 bg-ink-950/25 px-3 py-3 animate-fadein" data-testid="hero-details">{details}</div>}
     </section>
@@ -264,16 +297,19 @@ function CombatPanel() {
   const c = useCampaign();
   const cb = c.combat!;
   const ord = turnOrder(cb);
-  const active = cb.started ? ord[cb.turnIndex] : undefined;
+  const active = activeUnit(cb);
   const C = 20;
+  const dm = useDm();
+  const dim = cb.dark && !dm; // im Dunkeln verrät die Miniatur keine Gegner
+  const seen = (u: CombatUnit) => !dim || u.side !== 'enemy' || !!u.revealed || (u.x !== null && u.y !== null && litForHeroes(c, cb, u.x, u.y));
   const foes = cb.units.filter((u) => u.side === 'enemy' && unitStats(c, u).hp > 0).length;
   return (
     <Panel id="kampf" testid="panel-kampf" icon={<Swords size={15} />} title={cb.started ? 'Kampf läuft' : 'Kampf vorbereitet'} className="border-blood-500/40"
-      summary={cb.started ? `Runde ${cb.round} · am Zug: ${active?.name ?? '–'} (${active ? cellName(active.x, active.y) : ''}) · ${foes} Gegner` : 'noch nicht begonnen'}
+      summary={cb.started ? `Runde ${cb.round} · am Zug: ${active && seen(active) ? `${active.name} (${cellName(active.x, active.y)})` : 'etwas im Dunkeln'}${dim ? '' : ` · ${foes} Gegner`}` : 'noch nicht begonnen'}
       actions={<a href="#/kampf" className="btn-primary !min-h-[36px] !px-3 text-xs" data-testid="combat-continue">Weiterkämpfen</a>}
       details={(
         <ul className="grid gap-1 text-sm sm:grid-cols-2">
-          {[...ord, ...cb.units.filter((u) => u.initiative === null)].map((u) => {
+          {[...ord, ...cb.units.filter((u) => u.initiative === null)].filter(seen).map((u) => {
             const s = unitStats(c, u);
             return (
               <li key={u.id} className={cn('flex items-center gap-2 rounded-lg px-2 py-1', active?.id === u.id && 'bg-gold-500/10')}>
@@ -293,7 +329,7 @@ function CombatPanel() {
           {Array.from({ length: cb.rows }, (_, i) => <text key={i} x={-7} y={i * C + C / 2 + 3} textAnchor="middle" fontSize={9} fill="#c9b892" fontFamily="Inter, sans-serif">{i + 1}</text>)}
           <rect width={cb.cols * C} height={cb.rows * C} fill={cb.ground ?? '#1d1813'} />
           <TerrainLayer cb={cb} cell={C} />
-          {cb.units.filter((u) => u.x !== null).map((u) => (
+          {cb.units.filter((u) => u.x !== null && seen(u)).map((u) => (
             <circle key={u.id} cx={u.x! * C + C / 2} cy={u.y! * C + C / 2} r={C * 0.36} fill={unitStats(c, u).hp > 0 ? u.color : '#3a3128'} stroke={active?.id === u.id ? '#e2bd6a' : '#0e0c0a'} strokeWidth={active?.id === u.id ? 3 : 1.5} />
           ))}
         </svg>
@@ -307,7 +343,7 @@ function EndCombatInline() {
   const update = useUpdate();
   const toast = useToast();
   return (
-    <ConfirmButton className="btn-ghost !min-h-[36px] text-xs text-parchment-200/60" confirmText="Kampf wirklich beenden?" title="Kampf beenden" onConfirm={() => { update((d) => { d.combat = null; }); toast('Kampf beendet.', 'success'); }}>
+    <ConfirmButton className="btn-ghost !min-h-[36px] text-xs text-parchment-200/60" confirmText="Kampf wirklich beenden?" title="Kampf beenden" onConfirm={() => { update((d) => { clearCombatStates(d); d.combat = null; }); toast('Kampf beendet.', 'success'); }}>
       <Flag size={14} /> Beenden
     </ConfirmButton>
   );

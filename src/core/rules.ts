@@ -130,6 +130,8 @@ export function applyHealing(hp: number, maxHp: number, amount: number): number 
 
 export const CONDITIONS: { name: string; info: string }[] = [
   { name: 'Bezaubert', info: 'Kann den Bezauberer nicht angreifen; dieser hat Vorteil bei sozialen Würfen gegen dich.' },
+  { name: 'Schlafend', info: 'Handlungsunfähig, bis Schaden oder ein Verbündeter weckt.' },
+  { name: 'Versteckt', info: 'Nächster Angriff mit Vorteil; Gegner müssen dich erst suchen.' },
   { name: 'Betäubt', info: 'Handlungsunfähig, kann sich nicht bewegen. Angriffe gegen dich haben Vorteil.' },
   { name: 'Blind', info: 'Du siehst nichts. Deine Angriffe haben Nachteil, Angriffe gegen dich Vorteil.' },
   { name: 'Erschöpft', info: 'Stufenweise Nachteile (1–6). Lange Rast senkt die Stufe um 1.' },

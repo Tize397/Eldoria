@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Shuffle, Sparkles } from 'lucide-react';
-import type { Appearance, Character } from '../core/types';
+import type { Appearance, Character, Npc } from '../core/types';
+import { npcFigure } from '../core/avatar/npc';
 import { renderCharacter } from '../core/avatar';
 import { cn, Field, Tabs } from './components';
 
@@ -21,6 +22,29 @@ export function figureUrl(ch: Character, crop: 'full' | 'bust' | 'head' = 'full'
   return url;
 }
 
+const rasters = new Map<string, string>();
+/** Figur einmalig als Pixelbild – für bewegte Ansichten wie das Kampfraster, damit das Handy flüssig bleibt. */
+export function useFigureRaster(ch: Character | undefined, crop: 'full' | 'bust' | 'head', px = 192): string | undefined {
+  const url = ch ? figureUrl(ch, crop) : undefined;
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!url || rasters.has(url)) return;
+    let live = true;
+    const img = new Image();
+    img.onload = () => {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = px;
+      cv.getContext('2d')?.drawImage(img, 0, 0, px, px);
+      if (rasters.size > 40) rasters.clear();
+      try { rasters.set(url, cv.toDataURL('image/png')); } catch { rasters.set(url, url); }
+      if (live) bump((n) => n + 1);
+    };
+    img.src = url;
+    return () => { live = false; };
+  }, [url, px]);
+  return url && (rasters.get(url) ?? url);
+}
+
 /** Figur als Bild (isoliertes SVG). */
 export function CharacterFigure({ ch, crop = 'full', className, style, title }: { ch: Character; crop?: 'full' | 'bust' | 'head'; className?: string; style?: React.CSSProperties; title?: string }) {
   const key = figureKey(ch, crop);
@@ -33,6 +57,16 @@ export function HeroPortrait({ ch, size = 64, className }: { ch: Character; size
   return (
     <div className={cn('relative shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-ink-700 to-ink-950 ring-2 ring-gold-600/50', className)} style={{ width: size, height: size }}>
       <CharacterFigure ch={ch} crop="bust" className="h-full w-full" />
+    </div>
+  );
+}
+
+/** Porträt einer Person: hochgeladenes Bild oder gezeichnetes Brustbild. Tote sind entsättigt. */
+export function NpcPortrait({ n, size = 64, className }: { n: Npc; size?: number; className?: string }) {
+  const fig = useMemo(() => npcFigure(n), [n]);
+  return (
+    <div className={cn('relative shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-ink-600 to-ink-950 ring-2 ring-gold-600/50', n.status === 'tot' && 'grayscale', className)} style={{ width: size, height: size }}>
+      {n.image ? <img src={n.image} alt={`Porträt von ${n.name}`} className="h-full w-full object-cover" /> : <CharacterFigure ch={fig} crop="bust" className="h-full w-full" title={`Porträt von ${n.name}`} />}
     </div>
   );
 }

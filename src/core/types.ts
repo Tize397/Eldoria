@@ -2,8 +2,8 @@
 // Alles hier ist reines TypeScript ohne UI-Abhängigkeiten, damit Regelberechnung,
 // Speicherung und eine spätere KI-Anbindung dieselben Strukturen nutzen können.
 
-export const SCHEMA_VERSION = 2;
-export const APP_VERSION = '1.1.0';
+export const SCHEMA_VERSION = 3;
+export const APP_VERSION = '2.0.0';
 
 export type Ability = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 export const ABILITIES: Ability[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -135,6 +135,12 @@ export interface Character {
   gold: number;
   deathSaves: { successes: number; failures: number };
   notes: string;
+  hitDiceUsed: number; // verbrauchte Trefferwürfel (kurze Rast)
+  featureUses: Record<string, number>; // verbrauchte Einsätze je Fähigkeit
+  goal: string; // Was treibt den Helden an?
+  flaw: string; // Schwäche
+  bond: string; // Verbindung zum anderen Helden
+  heroPoint: boolean; // Heldenmut: einmal Vorteil auf einen Wurf
 }
 
 export type MarkerType =
@@ -230,6 +236,10 @@ export interface Npc {
   status: NpcStatus;
   known: boolean; // ist der Gruppe bekannt?
   important: boolean;
+  trust?: number; // Vertrauen −3 … +3
+  memories?: string[]; // woran sich die Person bei der Gruppe erinnert
+  look?: Appearance; // gezeichnetes Porträt
+  wears?: string[]; // Katalog-IDs der Kleidung im Porträt
 }
 
 export interface EnemyTemplate {
@@ -241,7 +251,16 @@ export interface EnemyTemplate {
   initiativeBonus: number;
   attacks: string;
   notes: string;
+  xp?: number;
+  saves?: Partial<Record<Ability, number>>;
+  traits?: EnemyTrait[]; // Besonderheiten, die die App selbst anwendet
+  multi?: number; // Angriffe pro Zug
+  gold?: string; // Beute, z. B. „1W6“
+  undead?: boolean;
+  hidden?: boolean; // Spoiler: nur in der Spielleiteransicht
 }
+
+export type EnemyTrait = 'rudel' | 'umwerfen' | 'gift' | 'netz' | 'zaeh' | 'wuchtanfaellig' | 'flink' | 'aggressiv' | 'dunkelsicht';
 
 export type UnitSide = 'player' | 'ally' | 'enemy';
 
@@ -263,6 +282,39 @@ export interface CombatUnit {
   attacks?: string; // Angriffe der Gegnervorlage, z. B. „Krummsäbel +4 (1W6+2)“
   notes?: string;
   color: string;
+  kind?: string; // Name der Gegnervorlage
+  xp?: number;
+  saves?: Partial<Record<Ability, number>>;
+  traits?: EnemyTrait[];
+  multi?: number;
+  gold?: string;
+  undead?: boolean;
+  // Was in diesem Zug schon verbraucht ist
+  acted?: boolean;
+  attacksLeft?: number; // weitere Angriffe derselben Angriffsaktion
+  bonusUsed?: boolean;
+  reacted?: boolean; // Reaktion verbraucht (bis zum eigenen nächsten Zug)
+  sneaked?: boolean; // Hinterhältiger Angriff in diesem Zug genutzt
+  attackedWith?: boolean; // hat in diesem Zug mit einer Waffe angegriffen
+  // Wirkungen mit kurzer Dauer
+  dodging?: boolean; // weicht aus bis zum eigenen nächsten Zug
+  disengaged?: boolean;
+  dashed?: number; // zusätzliche Bewegung (Sprint)
+  shielded?: boolean; // Zauber „Schild“: +5 RK bis zum eigenen nächsten Zug
+  marked?: boolean; // nächster Angriff gegen dieses Ziel hat Vorteil
+  rattled?: boolean; // eigener nächster Angriff hat Nachteil
+  slowed?: boolean; // 3 m langsamer in diesem Zug
+  inspired?: boolean; // +1W6 auf den nächsten Angriff
+  blessed?: boolean; // +1W4 auf Angriffe
+  raging?: boolean;
+  hexedBy?: string; // Einheit, deren Treffer +1W6 anrichten
+  holdDc?: number; // SG zum Befreien (Netz, Ranken)
+  heldBy?: string; // Einheit, deren Zauber festhält
+  webUsed?: boolean;
+  revealed?: boolean; // hat sich im Dunkeln durch einen Angriff verraten
+  concentration?: string; // aufrechterhaltener Zauber
+  autoShield?: boolean; // „Schild“ automatisch wirken, wenn es einen Treffer verhindert
+  autoRebuke?: boolean; // „Höllischer Tadel“ automatisch
 }
 
 export interface Combat {
@@ -278,6 +330,9 @@ export interface Combat {
   log: string[];
   arenaId?: string;
   ground?: string; // Bodenfarbe der Arena
+  loose?: boolean; // Regeln gelockert (Korrekturen durch den Spielleiter)
+  dark?: boolean; // Dunkelheit: Sicht nur mit Licht oder Dunkelsicht
+  rewarded?: boolean;
 }
 
 export interface DiceTerm {
@@ -324,6 +379,47 @@ export interface PartyPosition {
   locationId?: string;
 }
 
+/** Spielzeit: fortlaufender Tag (1 = 1. Frostmond des Jahres 1042) und Stunde (0–24, auch Bruchteile). */
+export interface GameTime { day: number; hour: number }
+
+export interface ClockStep { text: string; dm?: string }
+
+/** Bedrohungs- oder Fortschrittsuhr: füllt sich Abschnitt für Abschnitt. */
+export interface Clock {
+  id: string;
+  name: string;
+  kind: 'bedrohung' | 'fortschritt';
+  segments: number;
+  filled: number;
+  visible: boolean; // sehen die Spieler die Uhr?
+  everyDays?: number; // rückt von selbst alle x Tage vor
+  nextDay?: number;
+  paused?: boolean;
+  finaleAtFullMoon?: boolean; // letzter Abschnitt füllt sich nur bei Vollmond
+  description: string;
+  dmNotes: string;
+  steps: ClockStep[]; // steps[i] geschieht, wenn Abschnitt i+1 voll ist
+}
+
+export type HandoutKind = 'brief' | 'aushang' | 'chronik' | 'inschrift' | 'karte' | 'notiz';
+export type SealKind = 'schlange' | 'flamme' | 'krone';
+
+/** Fundstück: Brief, Aushang, Inschrift … das die Spieler wirklich ansehen können. */
+export interface Handout {
+  id: string;
+  title: string;
+  kind: HandoutKind;
+  text: string;
+  from: string;
+  seal?: SealKind;
+  sealed?: boolean; // noch versiegelt: Text erst nach dem Öffnen lesbar
+  found: boolean;
+  foundOn?: string;
+  dmNotes: string;
+}
+
+export interface PartyLight { kind: 'Fackel' | 'Laterne' | 'Lichtzauber'; hoursLeft: number }
+
 export interface Campaign {
   schemaVersion: number;
   id: string;
@@ -348,6 +444,13 @@ export interface Campaign {
   diceLog: DiceRoll[];
   tasks: TaskItem[];
   dmBriefing: string; // Hintergrund der Kampagne für den Spielleiter
+  time: GameTime;
+  weatherSeed: number;
+  clocks: Clock[];
+  handouts: Handout[];
+  light: PartyLight | null;
+  lastLongRest: number; // Spielstunde (Tag × 24 + Stunde) der letzten langen Rast
+  lastPlayed?: string; // echte Zeit der letzten Sitzung (für den Rückblick)
 }
 
 export interface Snapshot {

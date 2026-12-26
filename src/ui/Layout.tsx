@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { Home, Users, Map, Dices, MoreHorizontal, Backpack, ScrollText, BookOpen, Swords, UserRound, Crown, Save, Eye, EyeOff, Check, Loader2, AlertCircle, X } from 'lucide-react';
+import { Home, Users, Map, Dices, MoreHorizontal, Backpack, ScrollText, BookOpen, Swords, UserRound, Crown, Save, Eye, EyeOff, Check, Loader2, AlertCircle, X, Mail } from 'lucide-react';
 import { useStore } from '../state/store';
 import { cn } from './components';
 import { navigate } from './router';
 import { RollOverlay } from './RollOverlay';
+import { SoundButton } from './world';
 
 export const NAV = [
   { path: '', label: 'Übersicht', icon: Home, main: true },
@@ -15,6 +16,7 @@ export const NAV = [
   { path: 'tagebuch', label: 'Tagebuch', icon: BookOpen },
   { path: 'kampf', label: 'Kampf', icon: Swords },
   { path: 'npcs', label: 'Personen', icon: UserRound },
+  { path: 'fundstuecke', label: 'Fundstücke', icon: Mail },
   { path: 'spielleiter', label: 'Spielleiter', icon: Crown, dmOnly: true },
   { path: 'spielstand', label: 'Spielstand & Claude', icon: Save },
 ];
@@ -92,6 +94,7 @@ export function Layout({ route, children }: { route: string; children: ReactNode
         </nav>
         <div className="space-y-3 border-t border-gold-700/20 p-4">
           <DmToggle />
+          <SoundButton />
           <SaveIndicator />
         </div>
       </aside>
@@ -99,8 +102,9 @@ export function Layout({ route, children }: { route: string; children: ReactNode
       {/* Kopfzeile (Smartphone) */}
       <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-gold-700/20 bg-ink-950/90 px-4 py-2 backdrop-blur md:hidden">
         <a href="#/" className="font-display text-lg tracking-[0.2em] text-gold-400">ELDORIA</a>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <SaveIndicator />
+          <SoundButton compact />
           <DmToggle compact />
         </div>
       </header>

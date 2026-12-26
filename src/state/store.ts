@@ -49,7 +49,7 @@ export const useStore = create<AppState>((set, get) => ({
   ready: false,
   loadError: null,
   campaign: createSeedCampaign(),
-  dmMode: localStorage.getItem('eldoria.dmMode') === '1',
+  dmMode: typeof localStorage !== 'undefined' && localStorage.getItem('eldoria.dmMode') === '1',
   saveStatus: 'idle',
   lastSavedAt: null,
   persistent: false,

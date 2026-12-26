@@ -5,10 +5,12 @@ import { ABILITIES } from '../../core/types';
 import { ABILITY_LABELS, SKILLS, CONDITIONS, abilityMod, fmtMod, proficiencyBonus, skillBonus, savingThrowBonus, initiative, passivePerception, attackBonus, spellSaveDc, spellAttackBonus, spellMod, levelForXp, nextLevelXp } from '../../core/rules';
 import { CLASSES, RACES, STANDARD_ARRAY, buildCharacter, suggestedAbilities, BONUS_POINTS, BONUS_MAX_PER_ABILITY, START_ABILITY_CAP, raceBonus, bonusRoom } from '../../core/srd';
 import { useCampaign, useUpdate, useToast, useDm } from '../../state/store';
-import { updateChar } from '../../state/actions';
+import { deleteCharacter, updateChar } from '../../state/actions';
 import { uid } from '../../core/id';
 import { Badge, Card, ConfirmButton, EmptyState, Field, Modal, NumberInput, PageHeader, Tabs, TextInput, cn } from '../components';
 import { CharacterFigure, AppearanceEditor, HeroPortrait } from '../figure';
+import { LevelUpDialog } from '../levelup';
+import { RestDialog } from '../world';
 import { effectiveStats, formatAcParts, fmtDamage, defaultAppearance, SLOT_LABELS, gearOf } from '../../core/equipment';
 import { ItemBadges, gearSummary } from '../items';
 import { unequip, setCondition } from '../../state/actions';
@@ -61,6 +63,8 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
   const [skills, setSkills] = useState<SkillId[]>([]);
   const [background, setBackground] = useState('');
   const [backstory, setBackstory] = useState('');
+  const [soul, setSoul] = useState({ goal: '', flaw: '', bond: '' });
+  const others = useCampaign().characters;
   const [appearance, setAppearance] = useState(() => defaultAppearance(RACES[0].name));
   const steps = ['Name & Volk', 'Klasse', 'Attribute', 'Fertigkeiten', 'Aussehen', 'Geschichte'];
 
@@ -69,7 +73,7 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
     setBonus(zero);
     setSkills([]);
   };
-  const preview = useMemo(() => buildCharacter({ name, player, race, className: cls, base: withBonus, skills, background, backstory, appearance }), [name, player, race, cls, withBonus, skills, background, backstory, appearance]);
+  const preview = useMemo(() => buildCharacter({ name, player, race, className: cls, base: withBonus, skills, background, backstory, appearance, ...soul }), [name, player, race, cls, withBonus, skills, background, backstory, appearance, soul]);
   const previewStats = effectiveStats(preview);
   const canNext = stepIdx === 0 ? name.trim().length > 0 : stepIdx === 3 ? skills.length === clsPreset.skillCount : true;
 
@@ -179,6 +183,7 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
       {stepIdx === 5 && (
         <div className="space-y-3">
           <Field label="Hintergrund (z. B. Soldat, Gelehrter, Waise)"><input className="input" value={background} onChange={(e) => setBackground(e.target.value)} /></Field>
+          <SoulFields value={soul} partner={others[0]?.name} onChange={(k, v) => setSoul((s) => ({ ...s, [k]: v }))} />
           <Field label="Hintergrundgeschichte" hint="Ein paar Sätze reichen – Claude kann sie später ins Abenteuer einbauen."><textarea className="input" rows={5} value={backstory} onChange={(e) => setBackstory(e.target.value)} /></Field>
           <div className="rounded-xl border border-gold-700/25 bg-ink-950/40 p-3 text-sm">
             <div className="font-display text-gold-300">{preview.name} – {preview.race} {preview.className}</div>
@@ -192,14 +197,34 @@ function CreateWizard({ onClose }: { onClose: () => void }) {
   );
 }
 
+type Soul = Pick<Character, 'goal' | 'flaw' | 'bond'>;
+const SOUL_IDEAS: Record<keyof Soul, string[]> = {
+  goal: ['Ich will herausfinden, wer meine Familie verraten hat.', 'Ich suche ein Heilmittel für meine Schwester.', 'Mein Name soll in den Liedern der Barden vorkommen.', 'Ich will eine alte Schuld begleichen.', 'Ich suche meinen verschollenen Lehrmeister.'],
+  flaw: ['Ich kann keiner Wette widerstehen.', 'Ich lüge, sobald es unangenehm wird.', 'Friedhöfe jagen mir Todesangst ein.', 'Ich vertraue niemandem in Uniform.', 'Wer mich beleidigt, bereut es, egal wie unklug das ist.'],
+  bond: ['{P} hat mir einmal das Leben gerettet.', '{P} und ich sind zusammen aufgewachsen.', 'Ich schulde {P} eine Menge Gold.', 'Ich habe {P} etwas verschwiegen.', 'Eine Prophezeiung hat mich zu {P} geführt.'],
+};
+/** Ziel, Schwäche und Bindung: Stoff, mit dem der Dungeon Master arbeitet. */
+function SoulFields({ value, partner, onChange }: { value: Soul; partner?: string; onChange: (k: keyof Soul, v: string) => void }) {
+  const rows: [keyof Soul, string, string][] = [['goal', 'Ziel', 'Was treibt dich an?'], ['flaw', 'Schwäche', 'Wer sie ausspielt und dadurch Ärger bekommt, verdient sich Heldenmut.'], ['bond', `Bindung zu ${partner ?? 'deinem Gefährten'}`, 'Was verbindet euch?']];
+  return (
+    <div className="space-y-3">
+      {rows.map(([k, l, h]) => (
+        <Field key={k} group label={l} hint={h}>
+          <div className="flex gap-2"><input className="input" value={value[k]} onChange={(e) => onChange(k, e.target.value)} aria-label={l} data-testid={`soul-${k}`} /><button type="button" className="btn-icon shrink-0" title="Vorschlag" aria-label={`Vorschlag für ${l}`} onClick={() => { const pool = SOUL_IDEAS[k].map((x) => x.replace('{P}', partner ?? 'Mein Gefährte')).filter((x) => x !== value[k]); onChange(k, pool[Math.floor(Math.random() * pool.length)]); }}><Dices size={16} /></button></div>
+        </Field>
+      ))}
+    </div>
+  );
+}
+
 type SheetTab = 'werte' | 'aussehen' | 'fertigkeiten' | 'kampf' | 'zauber' | 'faehigkeiten' | 'inventar' | 'geschichte';
 
 export function CharacterPage({ id }: { id?: string }) {
   const c = useCampaign();
-  const update = useUpdate();
   const toast = useToast();
   const ch = c.characters.find((x) => x.id === id);
   const [tab, setTab] = useState<SheetTab>('werte');
+  const [lvl, setLvl] = useState(false);
   if (!ch) return <EmptyState title="Held nicht gefunden" action={<a className="btn-secondary" href="#/helden">Zur Heldenübersicht</a>} />;
   const set = (fn: (d: Character) => void) => updateChar(ch.id, fn);
   const suggestedLevel = levelForXp(ch.xp);
@@ -224,10 +249,11 @@ export function CharacterPage({ id }: { id?: string }) {
       </div>
       {suggestedLevel > ch.level && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold-500/50 bg-gold-500/10 px-4 py-3 text-sm text-gold-300">
-          <span className="flex items-center gap-2"><Sparkles size={16} /> Genug Erfahrung für Stufe {suggestedLevel}! Neue Fähigkeiten und TP mit Claude absprechen.</span>
-          <button className="btn-secondary !min-h-[36px]" onClick={() => set((d) => { d.level = d.level + 1; })}>Stufe erhöhen</button>
+          <span className="flex items-center gap-2"><Sparkles size={16} /> Genug Erfahrung für Stufe {suggestedLevel}!</span>
+          <button className="btn-secondary !min-h-[36px]" onClick={() => setLvl(true)} data-testid="levelup-open">Aufsteigen</button>
         </div>
       )}
+      {lvl && <LevelUpDialog ch={ch} onClose={() => setLvl(false)} />}
 
       <Tabs<SheetTab> value={tab} onChange={setTab} tabs={[
         { id: 'werte', label: 'Werte' }, { id: 'aussehen', label: 'Aussehen & Ausrüstung' }, { id: 'fertigkeiten', label: 'Fertigkeiten' }, { id: 'kampf', label: 'Kampf' },
@@ -249,10 +275,11 @@ export function CharacterPage({ id }: { id?: string }) {
       {tab === 'geschichte' && (
         <div className="space-y-4">
           <Field label="Hintergrund"><TextInput value={ch.background} onChange={(v) => set((d) => { d.background = v; })} /></Field>
+          <SoulFields value={ch} partner={c.characters.find((x) => x.id !== ch.id)?.name} onChange={(k, v) => set((d) => { d[k] = v; })} />
           <Field label="Hintergrundgeschichte"><TextInput multiline rows={8} className="font-serif text-[16px]" value={ch.backstory} onChange={(v) => set((d) => { d.backstory = v; })} /></Field>
           <Field label="Notizen"><TextInput multiline rows={5} value={ch.notes} onChange={(v) => set((d) => { d.notes = v; })} /></Field>
           <div className="border-t border-gold-700/20 pt-4">
-            <ConfirmButton className="btn-danger" confirmText={`${ch.name} endgültig löschen?`} onConfirm={() => { update((d) => { d.characters = d.characters.filter((x) => x.id !== ch.id); }); toast('Held gelöscht.'); navigate('helden'); }}>
+            <ConfirmButton className="btn-danger" confirmText={`${ch.name} endgültig löschen?`} onConfirm={() => { deleteCharacter(ch.id); toast('Held gelöscht.'); navigate('helden'); }}>
               <Trash2 size={16} /> Held löschen
             </ConfirmButton>
           </div>
@@ -456,6 +483,7 @@ function AttacksTab({ ch, set }: { ch: Character; set: SetFn }) {
 }
 
 function SpellsTab({ ch, set }: { ch: Character; set: SetFn }) {
+  const [rest, setRest] = useState(false);
   const roller = useRoller();
   const upd = (sid: string, fn: (s: Spell) => void) => set((d) => { const s = d.spells.find((x) => x.id === sid); if (s) fn(s); });
   const dc = spellSaveDc(ch);
@@ -497,7 +525,8 @@ function SpellsTab({ ch, set }: { ch: Character; set: SetFn }) {
               <option value="">+ Grad hinzufügen</option>
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].filter((l) => !ch.spellSlots.some((s) => s.level === l)).map((l) => <option key={l} value={l}>Grad {l}</option>)}
             </select>
-            <button className="btn-secondary whitespace-nowrap" onClick={() => set((d) => { d.spellSlots.forEach((s) => (s.used = 0)); })}>Lange Rast</button>
+            <button className="btn-secondary whitespace-nowrap" onClick={() => setRest(true)}>Rasten</button>
+            {rest && <RestDialog onClose={() => setRest(false)} />}
           </div>
         </div>
       </Card>

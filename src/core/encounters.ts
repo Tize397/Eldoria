@@ -1,51 +1,105 @@
 // Gegnerbibliothek, fertige Begegnungen und das Anlegen eines Kampfes (reine Funktionen).
-import type { Campaign, Combat, CombatUnit, EnemyTemplate } from './types';
+import type { Campaign, Combat, CombatUnit } from './types';
+import { ENEMY_LIBRARY, allEnemyTemplates, findTemplate } from './monsters';
 import { ARENA_BY_ID, emptyArena, findArena, TERRAIN, type ArenaDef } from './arenas';
 import { effectiveStats } from './equipment';
 import { uid } from './id';
+import { spellAttackBonus } from './rules';
 
-/** Eingebaute Gegner (SRD-nah). Werden genutzt, wenn die Kampagne keine gleichnamige Vorlage hat. */
-export const ENEMY_LIBRARY: Omit<EnemyTemplate, 'id'>[] = [
-  { name: 'Goblin', maxHp: 7, ac: 15, speed: 9, initiativeBonus: 2, attacks: 'Krummsäbel +4 (1W6+2), Kurzbogen +4 (1W6+2)', notes: 'Flinke Flucht: Rückzug oder Verstecken als Bonusaktion.' },
-  { name: 'Goblin-Boss', maxHp: 21, ac: 17, speed: 9, initiativeBonus: 2, attacks: 'Krummsäbel +4 (1W6+2)', notes: 'Kann einen Treffer auf einen benachbarten Goblin umlenken.' },
-  { name: 'Kobold', maxHp: 5, ac: 12, speed: 9, initiativeBonus: 2, attacks: 'Dolch +4 (1W4+2), Schleuder +4 (1W4+2)', notes: 'Rudeltaktik: Vorteil, wenn ein Verbündeter neben dem Ziel steht.' },
-  { name: 'Riesenratte', maxHp: 7, ac: 12, speed: 9, initiativeBonus: 2, attacks: 'Biss +4 (1W4+2)', notes: 'Rudeltaktik.' },
-  { name: 'Wolf', maxHp: 11, ac: 13, speed: 12, initiativeBonus: 2, attacks: 'Biss +4 (2W4+2)', notes: 'Rudeltaktik; Ziel kann umgeworfen werden.' },
-  { name: 'Skelett', maxHp: 13, ac: 13, speed: 9, initiativeBonus: 2, attacks: 'Kurzschwert +4 (1W6+2), Kurzbogen +4 (1W6+2)', notes: 'Anfällig für Wuchtschaden.' },
-  { name: 'Zombie', maxHp: 22, ac: 8, speed: 6, initiativeBonus: -2, attacks: 'Hieb +3 (1W6+1)', notes: 'Untote Zähigkeit.' },
-  { name: 'Bandit', maxHp: 11, ac: 12, speed: 9, initiativeBonus: 1, attacks: 'Krummsäbel +3 (1W6+1), Leichte Armbrust +3 (1W8+1)', notes: '' },
-  { name: 'Banditenanführer', maxHp: 27, ac: 15, speed: 9, initiativeBonus: 3, attacks: 'Krummsäbel +5 (1W6+3), Dolch +5 (1W4+3)', notes: 'Greift zweimal an (Krummsäbel und Dolch).' },
-  { name: 'Kultist', maxHp: 9, ac: 12, speed: 9, initiativeBonus: 1, attacks: 'Krummsäbel +3 (1W6+1)', notes: 'Vorteil gegen Bezauberung und Angst.' },
-  { name: 'Ork', maxHp: 15, ac: 13, speed: 9, initiativeBonus: 1, attacks: 'Zweihandaxt +5 (1W12+3)', notes: 'Aggressiv: Bonusaktion Bewegung auf einen Feind zu.' },
-  { name: 'Riesenspinne', maxHp: 26, ac: 14, speed: 9, initiativeBonus: 3, attacks: 'Biss +5 (1W8+3)', notes: 'Biss: zusätzlich 2W8 Gift (KON-Rettungswurf SG 11 halbiert).' },
-];
+export { ENEMY_LIBRARY, allEnemyTemplates, findTemplate };
 
-export interface EncounterDef { id: string; name: string; arena: string; enemies: { name: string; count: number }[]; difficulty: 'leicht' | 'mittel' | 'schwer'; description: string }
+export interface EncounterDef { id: string; name: string; arena: string; enemies: { name: string; count: number }[]; difficulty: Difficulty; description: string; /** Erst zeigen, wenn dieser Ort entdeckt ist (Spoilerschutz). */ after?: string }
 
 export const ENCOUNTERS: EncounterDef[] = [
-  { id: 'goblin-wald', name: 'Goblin-Hinterhalt', arena: 'wald-1', enemies: [{ name: 'Goblin', count: 2 }], difficulty: 'leicht', description: 'Zwei Goblins lauern auf einer Lichtung.' },
-  { id: 'goblin-hoehle', name: 'In der Goblinhöhle', arena: 'hoehle-2', enemies: [{ name: 'Goblin', count: 3 }, { name: 'Goblin-Boss', count: 1 }], difficulty: 'schwer', description: 'Skrabbs Bande in ihrem Versteck.' },
-  { id: 'ratten-keller', name: 'Ratten im Keller', arena: 'kerker-1', enemies: [{ name: 'Riesenratte', count: 3 }], difficulty: 'leicht', description: 'Riesenratten im Tavernenkeller.' },
+  { id: 'goblin-wald', name: 'Goblin-Hinterhalt', arena: 'wald-1', enemies: [{ name: 'Goblin', count: 2 }], difficulty: 'leicht', description: 'Goblins lauern auf einer Lichtung.' },
+  { id: 'ratten-keller', name: 'Ratten im Keller', arena: 'kerker-1', enemies: [{ name: 'Riesenratte', count: 3 }], difficulty: 'leicht', description: 'Riesenratten zwischen alten Fässern.' },
+  { id: 'kneipenschlaegerei', name: 'Kneipenschlägerei', arena: 'taverne-2', enemies: [{ name: 'Bandit', count: 2 }], difficulty: 'leicht', description: 'Raufbolde suchen Streit.' },
   { id: 'wolfsrudel', name: 'Wolfsrudel', arena: 'wald-3', enemies: [{ name: 'Wolf', count: 2 }], difficulty: 'mittel', description: 'Hungrige Wölfe im dichten Wald.' },
-  { id: 'kneipenschlaegerei', name: 'Kneipenschlägerei', arena: 'taverne-2', enemies: [{ name: 'Bandit', count: 2 }], difficulty: 'leicht', description: 'Zwei Raufbolde suchen Streit.' },
-  { id: 'brueckenzoll', name: 'Brückenzoll', arena: 'bruecke-2', enemies: [{ name: 'Bandit', count: 2 }, { name: 'Banditenanführer', count: 1 }], difficulty: 'schwer', description: 'Banditen verlangen Wegzoll an der Brücke.' },
-  { id: 'friedhof-nacht', name: 'Nacht auf dem Friedhof', arena: 'friedhof-1', enemies: [{ name: 'Skelett', count: 2 }], difficulty: 'mittel', description: 'Skelette erheben sich aus den Gräbern.' },
-  { id: 'zombies-gruft', name: 'Vor der Gruft', arena: 'friedhof-3', enemies: [{ name: 'Zombie', count: 2 }, { name: 'Skelett', count: 1 }], difficulty: 'schwer', description: 'Untote bewachen den Eingang der Gruft.' },
-  { id: 'kultisten-ruine', name: 'Kultisten in der Ruine', arena: 'ruine-2', enemies: [{ name: 'Kultist', count: 3 }], difficulty: 'mittel', description: 'Morvans Kultisten bei einem Ritual.' },
+  { id: 'friedhof-nacht', name: 'Nacht auf dem Friedhof', arena: 'friedhof-1', enemies: [{ name: 'Skelett', count: 2 }], difficulty: 'mittel', description: 'Knochen rasseln zwischen den Gräbern.' },
   { id: 'kobold-mine', name: 'Kobolde in der Mine', arena: 'mine-1', enemies: [{ name: 'Kobold', count: 4 }], difficulty: 'mittel', description: 'Kobolde verteidigen ihren Stollen.' },
-  { id: 'spinne-pass', name: 'Netz am Pass', arena: 'pass-2', enemies: [{ name: 'Riesenspinne', count: 1 }], difficulty: 'schwer', description: 'Eine Riesenspinne lauert zwischen den Felsen.' },
   { id: 'ork-lager', name: 'Orkspäher', arena: 'lager-1', enemies: [{ name: 'Ork', count: 1 }, { name: 'Goblin', count: 1 }], difficulty: 'mittel', description: 'Ein Ork und sein Goblin-Diener am Lagerfeuer.' },
+  { id: 'spinne-pass', name: 'Netz am Pass', arena: 'pass-2', enemies: [{ name: 'Riesenspinne', count: 1 }], difficulty: 'schwer', description: 'Zwischen den Felsen glitzern Fäden.' },
+  { id: 'brueckenzoll', name: 'Brückenzoll', arena: 'bruecke-2', enemies: [{ name: 'Banditenanführer', count: 1 }, { name: 'Bandit', count: 2 }], difficulty: 'schwer', description: 'Banditen verlangen Wegzoll an der Brücke.' },
+  { id: 'goblin-hoehle', name: 'In der Goblinhöhle', arena: 'hoehle-2', enemies: [{ name: 'Goblin-Boss', count: 1 }, { name: 'Goblin', count: 2 }], difficulty: 'schwer', description: 'Der Häuptling und seine Leibwache.', after: 'Goblinhöhlen' },
+  { id: 'kultisten-ruine', name: 'Kultisten in der Ruine', arena: 'ruine-2', enemies: [{ name: 'Kultist', count: 3 }], difficulty: 'mittel', description: 'Vermummte Gestalten bei einem Ritual.', after: 'Ruinen von Kael-Thorn' },
+  { id: 'zombies-gruft', name: 'Vor der Gruft', arena: 'friedhof-3', enemies: [{ name: 'Zombie', count: 2 }, { name: 'Skelett', count: 1 }], difficulty: 'schwer', description: 'Untote bewachen den Eingang.', after: 'Grabmal des Wurmkönigs' },
 ];
 
-export function findTemplate(c: Campaign, name: string): Omit<EnemyTemplate, 'id'> | undefined {
-  const n = name.trim().toLowerCase();
-  return c.enemies.find((e) => e.name.toLowerCase() === n) ?? ENEMY_LIBRARY.find((e) => e.name.toLowerCase() === n);
+/** Begegnungen, die die Spieler schon kennen dürfen. Der Spielleiter sieht alle. */
+export function visibleEncounters(c: Campaign, dm: boolean): EncounterDef[] {
+  const known = new Set(c.maps.flatMap((m) => m.markers.filter((x) => x.discovered).map((x) => x.name)));
+  return ENCOUNTERS.filter((e) => dm || !e.after || known.has(e.after));
 }
 
-/** Alle verfügbaren Gegner: Kampagnen-Vorlagen haben Vorrang vor der Bibliothek. */
-export function allEnemyTemplates(c: Campaign): Omit<EnemyTemplate, 'id'>[] {
-  const names = new Set(c.enemies.map((e) => e.name.toLowerCase()));
-  return [...c.enemies, ...ENEMY_LIBRARY.filter((e) => !names.has(e.name.toLowerCase()))];
+// ---------- Schwierigkeit passend zur Gruppe ----------
+
+export type Difficulty = 'leicht' | 'mittel' | 'schwer' | 'tödlich';
+
+const avgDice = (expr: string) => { let t = 0; expr.replace(/\s+/g, '').replace(/([+-]?)(\d*)W(\d+)|([+-]\d+)/gi, (_m, _s, n, s, f) => { t += f ? parseInt(f, 10) : (parseInt(n || '1', 10) * (parseInt(s, 10) + 1)) / 2; return ''; }); return t; };
+const hitChance = (bonus: number, ac: number) => Math.min(0.95, Math.max(0.05, (21 + bonus - ac) / 20));
+
+/**
+ * Bedrohung = erwarteter Schaden der Gegner während des Kampfes im Verhältnis zu den TP der Gruppe.
+ * Die Schwellen sind an simulierten Kämpfen ausgerichtet.
+ */
+export interface EnemyPick { name: string; count: number; /** Anteil der vollen TP (geschwächter Anführer) */ hp?: number }
+
+export function threat(c: Campaign, enemies: EnemyPick[], heroIds?: string[]): number {
+  const heroes = c.characters.filter((h) => !heroIds || heroIds.includes(h.id));
+  const foes = enemies.flatMap(({ name, count, hp }) => { const t = findTemplate(c, name); return t ? Array.from({ length: count }, () => ({ ...t, maxHp: Math.ceil(t.maxHp * (hp ?? 1)) })) : []; });
+  if (!heroes.length || !foes.length) return 0;
+  const ac = foes.reduce((s, f) => s + f.ac, 0) / foes.length;
+  const heroAc = heroes.reduce((s, h) => s + effectiveStats(h).ac, 0) / heroes.length;
+  const heroDpr = heroes.reduce((s, h) => {
+    const st = effectiveStats(h);
+    const w = Math.max(0, ...st.attacks.map((a) => hitChance(a.bonus, ac) * (avgDice(a.damage) + a.damageMod))) * (h.classFeatures.some((f) => f.name === 'Zusätzlicher Angriff') ? 2 : 1);
+    const sb = spellAttackBonus(h);
+    const z = sb === null ? 0 : Math.max(0, ...h.spells.filter((x) => x.kind === 'angriff' && x.level === 0).map((x) => hitChance(sb, ac) * avgDice(x.damage ?? '')));
+    const slots = h.spellSlots.reduce((n, x) => n + x.max - x.used, 0);
+    return s + Math.max(w, z, 1.5) + Math.min(2, slots) * 1.2;
+  }, 0);
+  const heroHp = heroes.reduce((s, h) => s + h.hp, 0) || 1;
+  // Gegner fallen nacheinander: Schaden jedes Gegners zählt, bis er besiegt ist
+  let t = 0, dmg = 0;
+  [...foes].sort((a, b) => a.maxHp - b.maxHp).forEach((f) => {
+    t += (f.maxHp * (f.traits?.includes('zaeh') ? 1.25 : 1)) / heroDpr;
+    const atk = parseEnemyAttacks(f.attacks)[0];
+    let dpr = atk ? hitChance(atk.bonus, heroAc) * avgDice(atk.damage) * (f.multi ?? 1) : 0;
+    if (f.traits?.includes('gift')) dpr += 3;
+    if (f.traits?.includes('rudel') && foes.length > 1) dpr *= 1.25;
+    if (parseEnemyAttacks(f.attacks).some((a) => /bogen|armbrust|schleuder/i.test(a.name))) dpr *= 1.1;
+    dmg += dpr * t;
+  });
+  // Übermacht ist gefährlicher als die Summe ihrer Teile: Alle greifen dasselbe Ziel an
+  return (dmg / heroHp) * (1 + 0.24 * (foes.length - 1));
+}
+
+export function rateThreat(v: number): Difficulty {
+  return v < 0.5 ? 'leicht' : v < 0.85 ? 'mittel' : v < 1.4 ? 'schwer' : 'tödlich';
+}
+
+const TARGET: Record<Difficulty, number> = { leicht: 0.36, mittel: 0.66, schwer: 1.02, tödlich: 1.7 };
+
+/** Passt die Zahl der Gegner an Größe, Stufe und Zustand der Gruppe an. Anführer bleiben immer dabei. */
+export function scaleEnemies(c: Campaign, base: EnemyPick[], want: Difficulty, heroIds?: string[]): EnemyPick[] {
+  let cur: EnemyPick[] = base.map((e) => ({ ...e }));
+  const total = () => cur.reduce((s, e) => s + e.count, 0);
+  const goal = TARGET[want];
+  const cap = Math.max(base.length, 2 * c.characters.filter((h) => !heroIds || heroIds.includes(h.id)).length + 1);
+  const last = cur.length - 1;
+  // Fußvolk (letzter Eintrag) wird verstärkt oder verringert
+  for (let i = 0; i < 12; i++) {
+    const now = threat(c, cur, heroIds);
+    const more = cur.map((e, j) => (j === last ? { ...e, count: e.count + 1 } : e));
+    const less = cur.map((e, j) => (j === last ? { ...e, count: e.count - 1 } : e)).filter((e) => e.count > 0);
+    const dNow = Math.abs(now - goal);
+    if (now < goal && total() < cap && Math.abs(threat(c, more, heroIds) - goal) < dNow) { cur = more; continue; }
+    if (now > goal && less.length && less.reduce((s, e) => s + e.count, 0) > 0 && Math.abs(threat(c, less, heroIds) - goal) < dNow) { if (less.length < cur.length) { cur = less; break; } cur = less; continue; }
+    break;
+  }
+  // Einzelner Anführer immer noch zu stark: Er ist angeschlagen
+  if (total() === 1) for (let f = 0.9; f >= 0.5 && threat(c, cur, heroIds) > goal * 1.15; f -= 0.1) cur = [{ ...cur[0], hp: Math.round(f * 10) / 10 }];
+  return cur;
 }
 
 export interface ParsedAttack { name: string; bonus: number; damage: string; extra: string }
@@ -79,7 +133,19 @@ function startCells(arena: ArenaDef, cols: [number, number], taken: Set<string>)
   return out;
 }
 
-export interface CombatSetup { name?: string; arena?: string; enemies: { name: string; count: number }[]; heroes?: string[] }
+export interface CombatSetup { name?: string; arena?: string; enemies: EnemyPick[]; heroes?: string[]; dark?: boolean }
+
+/** Schauplätze ohne Tageslicht. */
+export const DARK_THEMES = new Set(['hoehle', 'kerker', 'mine']);
+const INDOOR = new Set(['taverne', 'tempel', ...DARK_THEMES]);
+
+export function isDark(c: Campaign, arenaId: string | undefined): boolean {
+  const key = (arenaId ?? '').replace(/-\d+$/, '');
+  if (DARK_THEMES.has(key)) return true;
+  if (INDOOR.has(key)) return false;
+  const h = c.time?.hour ?? 12;
+  return h < 5.5 || h >= 21;
+}
 
 /** Erstellt einen vollständig aufgestellten Kampf (Helden links, Gegner rechts). */
 export function createCombat(c: Campaign, setup: CombatSetup): Combat {
@@ -96,17 +162,17 @@ export function createCombat(c: Campaign, setup: CombatSetup): Combat {
   });
   const eSpots = startCells(arena, arena.enemyCols, taken);
   let ei = 0;
-  setup.enemies.forEach(({ name, count }) => {
+  setup.enemies.forEach(({ name, count, hp }) => {
     const t = findTemplate(c, name);
     if (!t) return;
     for (let i = 1; i <= count; i++) {
       const p = eSpots[ei] ?? { x: null, y: null };
       if (p.x !== null) taken.add(`${p.x},${p.y}`);
-      units.push({ id: uid(), name: count > 1 ? `${t.name} ${i}` : t.name, side: 'enemy', hp: t.maxHp, maxHp: t.maxHp, ac: t.ac, speed: t.speed, initiative: null, x: p.x as number | null, y: p.y as number | null, conditions: [], movedThisTurn: 0, color: ENEMY_COLORS[ei % ENEMY_COLORS.length], initBonus: t.initiativeBonus, attacks: t.attacks, notes: t.notes });
+      units.push({ id: uid(), name: count > 1 ? `${t.name} ${i}` : t.name, side: 'enemy', hp: Math.ceil(t.maxHp * (hp ?? 1)), maxHp: t.maxHp, ac: t.ac, speed: t.speed, initiative: null, x: p.x as number | null, y: p.y as number | null, conditions: [], movedThisTurn: 0, color: ENEMY_COLORS[ei % ENEMY_COLORS.length], initBonus: t.initiativeBonus, attacks: t.attacks, notes: t.notes, kind: t.name, xp: t.xp, saves: t.saves, traits: t.traits, multi: t.multi, gold: t.gold, undead: t.undead });
       ei++;
     }
   });
-  return { id: uid(), name: setup.name?.trim() || arena.name, cols: arena.cols, rows: arena.rows, units, round: 0, turnIndex: 0, started: false, obstacles: arena.cells.map((x) => ({ x: x.x, y: x.y, t: x.t })), log: [], arenaId: arena.id, ground: arena.ground };
+  return { id: uid(), name: setup.name?.trim() || arena.name, cols: arena.cols, rows: arena.rows, units, round: 0, turnIndex: 0, started: false, obstacles: arena.cells.map((x) => ({ x: x.x, y: x.y, t: x.t })), log: [], arenaId: arena.id, ground: arena.ground, dark: setup.dark ?? isDark(c, arena.id) };
 }
 
 export function isBlocked(cb: Combat, x: number, y: number): boolean {

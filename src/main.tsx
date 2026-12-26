@@ -8,6 +8,7 @@ import '@fontsource/inter/latin-600.css';
 import '@fontsource/crimson-pro/latin-400.css';
 import '@fontsource/crimson-pro/latin-400-italic.css';
 import '@fontsource/crimson-pro/latin-600.css';
+import '@fontsource/caveat/latin-500.css';
 import './index.css';
 import { App } from './App';
 

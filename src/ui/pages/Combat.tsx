@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Swords, Plus, Minus, Play, SkipForward, Trash2, Dices, Flag, Shield, Footprints, Heart, Square, Hand, MousePointer2, BookOpen, Skull, RotateCcw, Users, Zap, Trophy, ZoomIn, ZoomOut, Maximize } from 'lucide-react';
-import type { Combat, CombatUnit, UnitSide } from '../../core/types';
-import { SQUARE_METERS, formatMeters, hpState, CONDITIONS } from '../../core/rules';
+import type { Character, Combat, CombatUnit, UnitSide } from '../../core/types';
+import { SQUARE_METERS, formatMeters, hpState, CONDITIONS, deathState, levelForXp } from '../../core/rules';
+import { findCatalog, itemFromCatalog } from '../../core/catalog';
+import { item as makeItem } from '../../core/seed';
+import { ambienceFor } from '../ambience';
 import { useCampaign, useUpdate, useToast, useDm } from '../../state/store';
 import { uid } from '../../core/id';
 import { Badge, Card, ConfirmButton, EmptyState, Field, HpBar, Modal, NumberInput, PageHeader, Tabs, cn } from '../components';
 import { PanZoom, type PanZoomHandle } from '../maps/PanZoom';
-import { figureUrl } from '../figure';
+import { useFigureRaster } from '../figure';
 import { ARENAS, ARENA_BY_ID, ARENA_THEMES, TERRAIN, type Terrain } from '../../core/arenas';
-import { ENCOUNTERS, allEnemyTemplates, createCombat, isBlocked } from '../../core/encounters';
+import { allEnemyTemplates, createCombat, isBlocked, isDark, rateThreat, scaleEnemies, threat, visibleEncounters, type Difficulty, type EnemyPick } from '../../core/encounters';
+import { litForHeroes, LIGHT_BRIGHT } from '../../core/tactics';
+import { playAmbience, sfx } from '../sound';
 import { colName, cellName } from '../../core/grid';
-import { advanceTurn, autoEnemyTurn, changeUnitHp, isHostile, nearestFoe, placeUnit, reachableCells, rollInitiativeAll, startCombatNow, turnOrder, unitStats } from '../../state/combat';
+import { advanceTurn, autoEnemyTurn, changeUnitHp, isHostile, nearestFoe, placeUnit, reachableCells, rollInitiativeAll, startCombatNow, turnOrder, unitStats, activeUnit, clearCombatStates, computeRewards, moveLeft, setCondition } from '../../state/combat';
 import { ArenaPreview, TerrainLayer, TerrainLegend } from '../combat/terrain';
 import { ActionPanel } from '../combat/ActionPanel';
 import { useStore } from '../../state/store';
@@ -62,7 +67,8 @@ function HowTo() {
         <li><b>Vorbereiten:</b> fertige Begegnung oder eigene Arena (über 40 Schauplätze) mit Gegnern wählen.</li>
         <li><b>Schnellstart:</b> Helden links, Gegner rechts aufgestellt, Initiative gewürfelt – los geht’s.</li>
         <li><b>Bewegen:</b> Figur ziehen oder antippen und Zielfeld wählen. Grüne Felder = in diesem Zug erreichbar (Hindernisse werden umgangen).</li>
-        <li><b>Angreifen:</b> Ziel antippen, dann in der Aktionsleiste Waffe oder Zauber wählen. Bonus, Würfel, RK und Schaden rechnet die App.</li>
+        <li><b>Handeln:</b> Pro Zug eine Aktion und eine Bonusaktion, dazu eine Reaktion pro Runde. Ziel antippen, dann in der Aktionsleiste Waffe, Zauber oder Fähigkeit wählen.</li>
+        <li><b>Taktik:</b> Bäume und Fässer geben Deckung, Mauern nehmen die Sicht. Wer neben einem Feind wegläuft, kassiert einen Gelegenheitsangriff. In Höhlen braucht ihr Licht.</li>
         <li><b>Gegner:</b> ziehen auf Wunsch automatisch (nächsten Helden suchen, heranrücken, angreifen) – oder per Knopf einzeln.</li>
         <li><b>„Nächster Zug“</b> – nach der letzten Einheit beginnt eine neue Runde.</li>
       </ol>
@@ -75,17 +81,22 @@ function CombatSetup({ onClose }: { onClose: () => void }) {
   const update = useUpdate();
   const toast = useToast();
   const [tab, setTab] = useState<'begegnung' | 'eigen'>('begegnung');
-  const [encId, setEncId] = useState(ENCOUNTERS[0].id);
+  const dm = useDm();
+  const encounters = visibleEncounters(c, dm);
+  const [encId, setEncId] = useState(encounters[0].id);
+  const [fit, setFit] = useState(true);
   const [name, setName] = useState('');
   const [theme, setTheme] = useState(ARENA_THEMES[0]);
   const [arenaId, setArenaId] = useState(ARENAS[0].id);
   const [players, setPlayers] = useState<string[]>(c.characters.map((ch) => ch.id));
   const [counts, setCounts] = useState<Record<string, number>>({});
-  const templates = allEnemyTemplates(c);
-  const enc = ENCOUNTERS.find((e) => e.id === encId)!;
+  const templates = allEnemyTemplates(c).filter((t) => dm || !t.hidden);
+  const enc = encounters.find((e) => e.id === encId) ?? encounters[0];
   const arena = ARENA_BY_ID[tab === 'begegnung' ? enc.arena : arenaId];
-  const enemies = tab === 'begegnung' ? enc.enemies : Object.entries(counts).filter(([, n]) => n > 0).map(([n, count]) => ({ name: n, count }));
+  const enemies: EnemyPick[] = tab === 'begegnung' ? (fit && players.length ? scaleEnemies(c, enc.enemies, enc.difficulty, players) : enc.enemies) : Object.entries(counts).filter(([, n]) => n > 0).map(([n, count]) => ({ name: n, count }));
   const total = players.length + enemies.reduce((a, b) => a + b.count, 0);
+  const rating = players.length && enemies.length ? rateThreat(threat(c, enemies, players)) : null;
+  const dark = isDark(c, arena.id);
 
   const create = (quick: boolean) => {
     const cb = createCombat(c, { name: name.trim() || (tab === 'begegnung' ? enc.name : arena.name), arena: arena.id, enemies, heroes: players });
@@ -108,11 +119,11 @@ function CombatSetup({ onClose }: { onClose: () => void }) {
         <Tabs tabs={[{ id: 'begegnung', label: 'Fertige Begegnung' }, { id: 'eigen', label: 'Eigene Zusammenstellung' }]} value={tab} onChange={setTab} />
         {tab === 'begegnung' ? (
           <div className="grid gap-2 sm:grid-cols-2" data-testid="encounter-list">
-            {ENCOUNTERS.map((e) => (
+            {encounters.map((e) => (
               <button key={e.id} className={cn('flex gap-3 rounded-xl border p-2 text-left transition', encId === e.id ? 'border-gold-400 bg-gold-500/10' : 'border-gold-700/20 hover:border-gold-600/50')} onClick={() => setEncId(e.id)} data-testid="encounter" data-id={e.id}>
                 <ArenaPreview a={ARENA_BY_ID[e.arena]} className="h-14 w-20 shrink-0 rounded-md" />
                 <span className="min-w-0">
-                  <span className="flex items-center gap-1.5 font-medium">{e.name} <Badge tone={e.difficulty === 'leicht' ? 'green' : e.difficulty === 'mittel' ? 'gold' : 'red'}>{e.difficulty}</Badge></span>
+                  <span className="flex items-center gap-1.5 font-medium">{e.name} <Badge tone={TONE[e.difficulty]}>{e.difficulty}</Badge></span>
                   <span className="block text-xs text-parchment-200/60">{e.enemies.map((x) => `${x.count}× ${x.name}`).join(', ')} · {ARENA_BY_ID[e.arena].name}</span>
                   <span className="block text-xs text-parchment-200/45">{e.description}</span>
                 </span>
@@ -154,10 +165,22 @@ function CombatSetup({ onClose }: { onClose: () => void }) {
           </Field>
           <Field label="Bezeichnung (optional)"><input className="input" value={name} placeholder={tab === 'begegnung' ? enc.name : arena.name} onChange={(e) => setName(e.target.value)} /></Field>
         </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-gold-700/25 bg-ink-950/40 px-3 py-2 text-sm" data-testid="setup-rating">
+          <span className="min-w-0 flex-1">{enemies.length ? enemies.map((e) => `${e.count}× ${e.name}${e.hp ? ' (angeschlagen)' : ''}`).join(', ') : 'Noch keine Gegner gewählt'}</span>
+          {rating && <span className="flex items-center gap-1.5">Für eure Gruppe: <Badge tone={TONE[rating]}>{rating}</Badge></span>}
+          {tab === 'begegnung' && <label className="flex items-center gap-2 text-xs text-parchment-200/75"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={fit} onChange={(e) => setFit(e.target.checked)} data-testid="fit-party" /> An die Gruppe anpassen</label>}
+          {dark && <span className="w-full text-xs text-gold-400">Dort ist es dunkel. {c.light ? `Eure ${c.light.kind} brennt.` : 'Ihr braucht eine Fackel oder Dunkelsicht, sonst seht ihr die Gegner nicht.'}</span>}
+        </div>
       </div>
     </Modal>
   );
 }
+
+function TokenFace({ ch, ...p }: { ch: Character } & React.SVGProps<SVGImageElement>) {
+  return <image href={useFigureRaster(ch, 'head')} {...p} />;
+}
+
+const TONE: Record<Difficulty, 'green' | 'gold' | 'red'> = { leicht: 'green', mittel: 'gold', schwer: 'red', tödlich: 'red' };
 
 type Tool = 'move' | 'obstacle' | 'pan';
 
@@ -173,14 +196,13 @@ function CombatBoard() {
   const [target, setTarget] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('move');
   const [terrain, setTerrain] = useState<Terrain>('fels');
-  const [freeMove, setFreeMove] = useState(false);
   const [auto, setAuto] = useState(readAuto);
   const [addOpen, setAddOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
 
   const order = turnOrder(cb);
-  const active = cb.started ? order[cb.turnIndex] : undefined;
+  const active = activeUnit(cb);
   const sel = cb.units.find((u) => u.id === selected);
   const actor = sel ?? active;
   const W = cb.cols * CELL, H = cb.rows * CELL;
@@ -200,7 +222,7 @@ function CombatBoard() {
   const occupiedByUnit = (x: number, y: number, except?: string) => cb.units.some((u) => u.id !== except && u.x === x && u.y === y && unitHp(u).hp > 0);
   const occupied = (x: number, y: number, except?: string) => occupiedByUnit(x, y, except) || isBlocked(cb, x, y);
   const selSpeed = sel ? unitHp(sel).speed : 0;
-  const remaining = sel && sel.x !== null ? (active?.id === sel.id ? Math.max(0, selSpeed - sel.movedThisTurn) : selSpeed) : 0;
+  const remaining = sel && sel.x !== null ? (active?.id === sel.id ? moveLeft(c, sel) : cb.started ? 0 : selSpeed) : 0;
 
   const reachable = useMemo(() => {
     if (!sel || sel.x === null || tool !== 'move') return new Map<string, number>();
@@ -214,11 +236,11 @@ function CombatBoard() {
     if (isBlocked(cb, cx, cy)) { toast('Dort steht ein Hindernis.', 'warn'); return false; }
     if (occupiedByUnit(cx, cy, u.id)) { toast('Dieses Feld ist belegt.', 'warn'); return false; }
     if (u.x === null || u.y === null) { placeUnit(u.id, cx, cy, null); return true; }
-    const isActive = active?.id === u.id;
-    if (isActive && !freeMove) {
-      const left = Math.max(0, unitHp(u).speed - u.movedThisTurn);
+    if (cb.started && !cb.loose) {
+      if (active?.id !== u.id) { toast(`${u.name} ist nicht am Zug. (Für Korrekturen „Regeln lockern“ aktivieren.)`, 'warn'); return false; }
+      const left = moveLeft(c, u);
       const steps = reachableCells(cb, c, u, left).get(`${cx},${cy}`);
-      if (steps === undefined) { toast(`Zu weit oder kein freier Weg – noch ${formatMeters(left)} Bewegung übrig. (Für Korrekturen „Freie Bewegung“ aktivieren.)`, 'warn'); return false; }
+      if (steps === undefined) { toast(`Zu weit oder kein freier Weg – noch ${formatMeters(left)} Bewegung übrig. (Für Korrekturen „Regeln lockern“ aktivieren.)`, 'warn'); return false; }
       placeUnit(u.id, cx, cy, steps * SQUARE_METERS);
       return true;
     }
@@ -235,12 +257,16 @@ function CombatBoard() {
       updCombat((x) => { const i = x.obstacles.findIndex((o) => o.x === cx && o.y === cy); if (i >= 0) x.obstacles.splice(i, 1); else x.obstacles.push({ x: cx, y: cy, t: terrain }); });
       return;
     }
-    const unitThere = cb.units.find((u) => u.x === cx && u.y === cy);
+    const unitThere = cb.units.find((u) => u.x === cx && u.y === cy && shown(u));
     if (unitThere) return tapUnit(unitThere);
     if (!sel || tool !== 'move') { setSelected(null); return; }
     const wasUnplaced = sel.x === null;
     if (moveUnit(sel, cx, cy) && wasUnplaced) setSelected(cb.units.find((u) => u.x === null && u.id !== sel.id)?.id ?? null);
   };
+
+  /** Im Dunkeln sehen die Spieler nur, was Licht oder Dunkelsicht erreicht. */
+  function shown(u: CombatUnit) { return dm || u.side !== 'enemy' || !cb.dark || !!u.revealed || (u.x !== null && u.y !== null && litForHeroes(c, cb, u.x, u.y)); }
+  const unseen = cb.dark && !dm ? cb.units.filter((u) => u.side === 'enemy' && unitHp(u).hp > 0 && !shown(u)).length : 0;
 
   /** Im laufenden Kampf macht ein Tipp auf eine andere Einheit sie zum Ziel; sonst wird ausgewählt. */
   const tapUnit = (u: CombatUnit) => {
@@ -288,7 +314,13 @@ function CombatBoard() {
     if (first?.side === 'enemy' && auto) { autoEnemyTurn(first.id); setSelected(advanceTurn(true) ?? null); }
   };
 
-  const nextTurn = () => setSelected(advanceTurn(auto) ?? null);
+  const nextTurn = () => {
+    const before = c.characters.filter((h) => h.hp > 0).length;
+    const id = advanceTurn(auto) ?? null;
+    setSelected(id);
+    if (useStore.getState().campaign.characters.filter((h) => h.hp > 0).length < before) sfx('fall');
+  };
+  useEffect(() => { playAmbience('kampf'); return () => playAmbience(ambienceFor(useStore.getState().campaign)); }, []);
 
   const removeUnit = (id: string) => {
     const ordBefore = turnOrder(cb);
@@ -313,7 +345,7 @@ function CombatBoard() {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="page-title">{cb.name}</h1>
-          <div className="text-sm text-parchment-200/60">{cb.started ? <>Runde <b className="text-gold-300" data-testid="combat-round">{cb.round}</b> · am Zug: <b className="text-gold-300" data-testid="active-unit">{active?.name}</b></> : 'Vorbereitung – Einheiten aufstellen und Initiative festlegen'} · {enemiesLeft} Gegner aktiv</div>
+          <div className="text-sm text-parchment-200/60">{cb.started ? <>Runde <b className="text-gold-300" data-testid="combat-round">{cb.round}</b> · am Zug: <b className="text-gold-300" data-testid="active-unit">{active && !shown(active) ? 'etwas im Dunkeln' : active?.name}</b></> : 'Vorbereitung – Einheiten aufstellen und Initiative festlegen'} · {unseen ? 'Zahl der Gegner ungewiss' : `${enemiesLeft} Gegner aktiv`}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!cb.started ? (
@@ -353,12 +385,12 @@ function CombatBoard() {
               <button className="btn-icon !h-10 !w-10" aria-label="Herauszoomen" onClick={() => pz.current?.zoom(1.4)}><ZoomOut size={17} /></button>
               <button className="btn-icon !h-10 !w-10" aria-label="Ganzes Raster zeigen" onClick={() => pz.current?.fit()}><Maximize size={16} /></button>
             </span>
-            <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={freeMove} onChange={(e) => setFreeMove(e.target.checked)} /> Freie Bewegung</label>
+            <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={!!cb.loose} onChange={(e) => updCombat((x) => { x.loose = e.target.checked; })} data-testid="loose-rules" /> Regeln lockern</label>
             <label className="ml-1 flex items-center gap-2 text-xs text-parchment-200/70"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={auto} onChange={(e) => { setAuto(e.target.checked); writeAuto(e.target.checked); }} data-testid="auto-enemies" /> Gegner ziehen automatisch</label>
           </div>
           {sel && (
             <div className="mb-2 rounded-xl border border-gold-600/40 bg-ink-850 px-3 py-2 text-sm">
-              <b className="text-gold-300">{sel.name}</b> {sel.x !== null && <>auf <b data-testid="sel-cell">{cellName(sel.x, sel.y)}</b> </>}ausgewählt · {sel.x === null ? 'Tippe auf ein freies Feld, um die Einheit aufzustellen.' : active?.id === sel.id ? `Noch ${formatMeters(remaining)} Bewegung (${Math.floor(remaining / SQUARE_METERS)} Felder) – Figur ziehen oder Feld antippen.` : `Bewegung ${formatMeters(selSpeed)} – nicht am Zug (Verschieben = Korrektur).`}
+              <b className="text-gold-300">{sel.name}</b> {sel.x !== null && <>auf <b data-testid="sel-cell">{cellName(sel.x, sel.y)}</b> </>}ausgewählt · {sel.x === null ? 'Tippe auf ein freies Feld, um die Einheit aufzustellen.' : active?.id === sel.id ? `Noch ${formatMeters(remaining)} Bewegung (${Math.floor(remaining / SQUARE_METERS)} Felder) – Figur ziehen oder Feld antippen.` : cb.started ? 'nicht am Zug.' : 'Zum Aufstellen ziehen oder Feld antippen.'}
             </div>
           )}
           <div className="mx-auto max-h-[72vh] w-full" style={{ aspectRatio: `${W + M} / ${H + M}`, maxWidth: `calc(72vh * ${(W + M) / (H + M)})` }}>
@@ -372,8 +404,10 @@ function CombatBoard() {
                 {Array.from({ length: cb.cols + 1 }, (_, i) => <line key={`v${i}`} x1={i * CELL} y1={0} x2={i * CELL} y2={H} stroke="#000" strokeOpacity={0.28} strokeWidth={1} />)}
                 {Array.from({ length: cb.rows + 1 }, (_, i) => <line key={`h${i}`} x1={0} y1={i * CELL} x2={W} y2={i * CELL} stroke="#000" strokeOpacity={0.28} strokeWidth={1} />)}
                 <TerrainLayer cb={cb} cell={CELL} />
+                {cb.dark && Array.from({ length: cb.cols * cb.rows }, (_, i) => { const x = i % cb.cols, y = Math.floor(i / cb.cols); return litForHeroes(c, cb, x, y) ? null : <rect key={`d${i}`} x={x * CELL} y={y * CELL} width={CELL} height={CELL} fill="#050403" opacity={dm ? 0.55 : 0.9} pointerEvents="none" />; })}
+                {cb.dark && c.light && <g style={{ mixBlendMode: 'soft-light' }} pointerEvents="none"><defs><radialGradient id="torch"><stop offset="0" stopColor="#ffcf7a" stopOpacity=".95" /><stop offset=".55" stopColor="#ff9a3c" stopOpacity=".45" /><stop offset="1" stopColor="#ff9a3c" stopOpacity="0" /></radialGradient></defs>{cb.units.filter((u) => u.side !== 'enemy' && u.x !== null).map((u) => <circle key={`l${u.id}`} cx={u.x! * CELL + CELL / 2} cy={u.y! * CELL + CELL / 2} r={(LIGHT_BRIGHT * 2 / SQUARE_METERS) * CELL} fill="url(#torch)"><animate attributeName="opacity" values="1;.86;.97;.82;1" dur="2.7s" repeatCount="indefinite" /></circle>)}</g>}
                 {[...reachable.keys()].map((k) => { const [x, y] = k.split(',').map(Number); return occupied(x, y, sel?.id) ? null : <rect key={k} data-testid="reachable" x={x * CELL + 3} y={y * CELL + 3} width={CELL - 6} height={CELL - 6} rx={6} fill={active?.id === sel?.id ? 'rgba(143,191,106,0.28)' : 'rgba(201,154,69,0.12)'} pointerEvents="none" />; })}
-                {cb.units.filter((u) => u.x !== null && u.y !== null).map((u) => {
+                {cb.units.filter((u) => u.x !== null && u.y !== null && shown(u)).map((u) => {
                   const st = unitHp(u);
                   const down = st.hp <= 0;
                   const isActive = active?.id === u.id;
@@ -395,9 +429,10 @@ function CombatBoard() {
                       {st.ch ? (
                         <>
                           <clipPath id={`tok-${u.id}`}><circle cx={cx} cy={cy} r={r - 2} /></clipPath>
-                          <image href={figureUrl(st.ch, 'head')} x={cx - r} y={cy - r} width={r * 2} height={r * 2} clipPath={`url(#tok-${u.id})`} opacity={down ? 0.5 : 1} pointerEvents="none" />
+                          <TokenFace ch={st.ch} x={cx - r} y={cy - r} width={r * 2} height={r * 2} clipPath={`url(#tok-${u.id})`} opacity={down ? 0.5 : 1} pointerEvents="none" />
                         </>
                       ) : <text x={cx} y={cy + 5} textAnchor="middle" fontFamily="Inter, sans-serif" fontWeight={700} fontSize={14} fill={down ? '#8b7d6b' : '#0e0c0a'} pointerEvents="none">{down ? '✕' : tokenLabel(u.name)}</text>}
+                      {!down && st.conditions.length > 0 && <g pointerEvents="none"><circle cx={cx + r * 0.8} cy={cy - r * 0.8} r={7.5} fill={st.conditions.includes('Versteckt') || st.conditions.includes('Unsichtbar') ? '#5f9440' : '#c2412f'} stroke="#0e0c0a" strokeWidth={1.5} /><text x={cx + r * 0.8} y={cy - r * 0.8 + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fontFamily="Inter, sans-serif" fill="#fff">{st.conditions.length > 1 ? st.conditions.length : st.conditions[0][0]}</text></g>}
                     </g>
                   );
                 })}
@@ -407,6 +442,7 @@ function CombatBoard() {
           </PanZoom>
           </div>
           <TerrainLegend cb={cb} />
+          {cb.dark && <p className="mt-2 text-xs text-gold-400" data-testid="dark-hint">{c.light ? `Euer Licht (${c.light.kind}) reicht 12 m weit.` : 'Es ist stockdunkel. Entzündet eine Fackel in der Aktionsleiste.'}{unseen > 0 ? ' Irgendwo in der Finsternis bewegt sich etwas.' : ''}</p>}
           {unplaced.length > 0 && (
             <div className="mt-2 rounded-xl border border-dashed border-gold-700/40 p-3">
               <div className="mb-2 text-xs uppercase tracking-wider text-parchment-200/60">Noch nicht aufgestellt – antippen, dann Feld wählen</div>
@@ -432,10 +468,10 @@ function CombatBoard() {
         </div>
 
         <div className="min-w-0 space-y-3">
-          {actor && <ActionPanel actor={actor} activeId={active?.id} targetId={target} onTarget={setTarget} />}
+          {actor && <ActionPanel actor={actor} targetId={target} onTarget={setTarget} />}
           <Card title="Initiative-Reihenfolge" bodyClass="p-2">
             <ul className="space-y-1.5" data-testid="initiative-list">
-              {[...order, ...cb.units.filter((u) => u.initiative === null)].map((u) => (
+              {[...order, ...cb.units.filter((u) => u.initiative === null)].filter(shown).map((u) => (
                 <UnitRow key={u.id} u={u} active={active?.id === u.id} selected={selected === u.id} onSelect={() => setSelected(u.id)} onDamage={(d) => changeUnitHp(u.id, d)} onRemove={() => removeUnit(u.id)} onInit={(v) => updCombat((x) => { const y = x.units.find((z) => z.id === u.id); if (y) y.initiative = v; })} dm={dm} />
               ))}
             </ul>
@@ -454,16 +490,12 @@ function CombatBoard() {
 
 function UnitRow({ u, active, selected, onSelect, onDamage, onRemove, onInit, dm }: { u: CombatUnit; active: boolean; selected: boolean; onSelect: () => void; onDamage: (d: number) => void; onRemove: () => void; onInit: (v: number) => void; dm: boolean }) {
   const unitHp = useUnitHp();
-  const update = useUpdate();
   const st = unitHp(u);
   const [amt, setAmt] = useState('');
   const [showCond, setShowCond] = useState(false);
   const n = parseInt(amt, 10);
   const down = st.hp <= 0;
-  const toggleCond = (name: string) => {
-    if (u.characterId) update((d) => { const ch = d.characters.find((x) => x.id === u.characterId); if (ch) ch.conditions = ch.conditions.includes(name) ? ch.conditions.filter((x) => x !== name) : [...ch.conditions, name]; });
-    else update((d) => { const x = d.combat?.units.find((y) => y.id === u.id); if (x) x.conditions = x.conditions.includes(name) ? x.conditions.filter((y) => y !== name) : [...x.conditions, name]; });
-  };
+  const toggleCond = (name: string) => setCondition(u.id, name, !st.conditions.includes(name));
   return (
     <li className={cn('rounded-xl border p-2.5 transition', active ? 'border-gold-400 bg-gold-500/10' : selected ? 'border-parchment-200/40 bg-ink-800' : 'border-gold-700/20 bg-ink-950/40', down && 'opacity-60')} data-testid="unit-row" data-name={u.name}>
       <div className="flex items-center gap-2">
@@ -556,19 +588,37 @@ function EndCombatDialog({ onClose }: { onClose: () => void }) {
   const update = useUpdate();
   const toast = useToast();
   const cb = c.combat!;
-  const defeated = cb.units.filter((u) => u.side === 'enemy' && unitStats(c, u).hp <= 0).map((u) => u.name);
-  const [text, setText] = useState(`Kampf „${cb.name}“ nach ${cb.round} Runde(n) beendet.${defeated.length ? ` Besiegt: ${defeated.join(', ')}.` : ''}`);
+  const [rw] = useState(() => computeRewards(c));
+  const won = rw.defeated.length > 0;
+  const [take, setTake] = useState(won);
+  const [text, setText] = useState(`Kampf „${cb.name}“ nach ${cb.round} Runde(n) beendet.${won ? ` Besiegt: ${rw.defeated.join(', ')}.` : ''}`);
   const end = (journal: boolean) => {
+    let up: string[] = [];
     update((d) => {
+      const ids = new Set(d.combat?.units.map((u) => u.characterId));
+      clearCombatStates(d);
+      if (take) {
+        d.characters.forEach((h) => { if (ids.has(h.id) && deathState(h) !== 'tot') { h.xp += rw.xpEach; if (levelForXp(h.xp) > h.level) up.push(h.name); } });
+        d.partyGold += rw.gold;
+        rw.items.forEach((n) => { const e = d.partyInventory.find((i) => i.name === n); if (e) e.quantity++; else { const cat = findCatalog(n); d.partyInventory.push(cat ? itemFromCatalog(cat) : makeItem(n, 'sonstiges', { value: 2, description: 'Beute aus einem Kampf.' })); } });
+      }
       if (journal) d.journal.push({ id: uid(), date: new Date().toISOString(), ingameDate: d.ingameDate, title: cb.name, text, important: false, tags: ['Kampf'] });
       d.combat = null;
     });
-    toast('Kampf beendet.', 'success');
+    if (take) sfx(up.length ? 'aufstieg' : 'sieg');
+    toast(up.length ? `${up.join(' und ')} ${up.length > 1 ? 'können' : 'kann'} aufsteigen!` : 'Kampf beendet.', 'success');
     onClose();
   };
   return (
-    <Modal open onClose={onClose} title="Kampf beenden" footer={<><button className="btn-ghost" onClick={onClose}>Weiterkämpfen</button><button className="btn-secondary" onClick={() => end(false)} data-testid="end-no-journal">Ohne Eintrag beenden</button><button className="btn-primary" onClick={() => end(true)}><BookOpen size={15} /> Mit Tagebucheintrag</button></>}>
-      <p className="mb-3 text-sm text-parchment-200/70">Die Lebenspunkte der Helden sind bereits im Charakterbogen gespeichert. Optional könnt ihr den Kampf im Tagebuch festhalten.</p>
+    <Modal open onClose={onClose} title="Kampf beenden" footer={<><button className="btn-ghost" onClick={onClose}>Weiterkämpfen</button><button className="btn-secondary" onClick={() => end(false)} data-testid="end-no-journal">Ohne Tagebuch</button><button className="btn-primary" onClick={() => end(true)} data-testid="end-journal"><BookOpen size={16} /> Ins Tagebuch</button></>}>
+      {won && (
+        <div className="mb-3 rounded-xl border border-gold-500/50 bg-gold-500/10 p-3" data-testid="rewards">
+          <div className="font-display text-gold-300">Erfahrung und Beute</div>
+          <div className="mt-1 text-sm">{rw.xpEach} EP für jeden Helden{rw.gold > 0 && <> · <b>{rw.gold} Gold</b></>}{rw.items.length > 0 && <> · {[...new Set(rw.items)].map((n) => `${rw.items.filter((x) => x === n).length}× ${n}`).join(', ')}</>}</div>
+          <label className="mt-2 flex items-center gap-2 text-xs text-parchment-200/75"><input type="checkbox" className="h-4 w-4 accent-gold-500" checked={take} onChange={(e) => setTake(e.target.checked)} data-testid="take-rewards" /> Direkt verteilen (Gold und Beute in die Gruppenkasse)</label>
+        </div>
+      )}
+      <p className="mb-3 text-sm text-parchment-200/70">Lebenspunkte bleiben, wie sie sind. Kampfzustände wie „Liegend“ oder „Festgesetzt“ verschwinden.</p>
       <textarea className="input" rows={4} value={text} onChange={(e) => setText(e.target.value)} aria-label="Tagebuchtext" />
     </Modal>
   );

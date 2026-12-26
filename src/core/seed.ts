@@ -1,7 +1,10 @@
 // Startwelt „Eldoria“. Die meisten Orte sind zu Beginn unentdeckt und werden vom Spielleiter freigeschaltet.
-import type { Campaign, GameMap, MapArea, MapMarker, MarkerType, Npc, Quest, EnemyTemplate, Item } from './types';
+import type { Campaign, GameMap, MapArea, MapMarker, MarkerType, Quest, EnemyTemplate, Item } from './types';
 import { SCHEMA_VERSION } from './types';
 import { uid } from './id';
+import { ENEMY_LIBRARY } from './monsters';
+import { seedClocks, seedHandouts, seedNpcs } from './lore';
+import { START_TIME, formatDate } from './time';
 
 export const WORLD_W = 1600;
 export const WORLD_H = 1100;
@@ -22,18 +25,20 @@ export function item(name: string, category: Item['category'], opts: Partial<Ite
 export function createSeedCampaign(): Campaign {
   const now = new Date().toISOString();
   const worldId = uid();
+  const villageId = uid();
+  const graveId = uid();
   const tavernId = uid();
   const caveId = uid();
 
   const dornhain = m('village', 'Dornhain', 690, 615, true,
     'Ein kleines Bauerndorf am Rand des Raunwalds. Fachwerkhäuser, eine Mühle und die Taverne „Zum Goldenen Krug“.',
     'Seit einigen Wochen verschwinden Schafe. Die Bauern sprechen von Lichtern im Wald.',
-    'Goblins aus den Höhlen im Norden stehlen das Vieh – und auf Befehl Morvans auch Knochen vom alten Friedhof.');
-  dornhain.linkedMapId = tavernId;
+    'Goblins aus den Höhlen im Norden stehlen das Vieh – und auf Befehl Morvans die Knochen der sieben Helden vom alten Friedhof. Die grünlichen Lichter sind „Totenlichter“: verzauberte Laternen, die über den richtigen Gräbern aufleuchten.');
+  dornhain.linkedMapId = villageId;
 
   const caves = m('dungeon', 'Goblinhöhlen', 640, 430, false,
     'Ein feuchtes Höhlensystem am Nordrand des Raunwalds.', '',
-    'Unterschlupf von Skrabb Zahnlos und etwa acht Goblins. Im hinteren Teil: Brief von Morvan mit dem Siegel einer Schlange.');
+    'Unterschlupf von Skrabb Zahnlos und etwa sechs Goblins. Im hinteren Teil: Brief mit dem Schlangensiegel (Fundstück).');
   caves.linkedMapId = caveId;
 
   const markers: MapMarker[] = [
@@ -42,7 +47,7 @@ export function createSeedCampaign(): Campaign {
     m('kingdom', 'Sonnenreich Saphar', 905, 1050, true, 'Handelsreich jenseits der Südberge, berühmt für Gewürze und Seide.'),
     m('kingdom', 'Die Grenzlande', 1300, 640, true, 'Wildes, kaum besiedeltes Land im Osten. Kein König herrscht hier.', 'Gefährlich – wer dorthin reist, kommt nicht immer zurück.'),
     dornhain,
-    m('city', 'Aurelion', 430, 560, true, 'Die Königsstadt mit weißen Mauern und dem Sonnenpalast.', 'Sitz von Königin Ilsabeth und der Stadtwache.', 'Hauptmann Elric Falkenstein ahnt etwas von Morvans Rückkehr, hat aber keine Beweise.'),
+    m('city', 'Aurelion', 430, 560, true, 'Die Königsstadt mit weißen Mauern und dem Sonnenpalast.', 'Sitz von Königin Ilsabeth und der Stadtwache.', 'Hauptmann Elric Falkenstein sammelt Berichte über Kultisten, hat aber keine Beweise. Sein Ahne Rodrik führte die sieben Helden an.'),
     m('city', 'Weidenfurt', 555, 725, true, 'Flusshafen am Silberlauf. Hier kreuzen sich die Handelswege.', 'Gute Märkte, zwielichtige Hafenkneipen.'),
     m('village', 'Mühlbach', 830, 700, true, 'Ein Müllerdorf an einem Seitenarm des Silberlaufs.'),
     m('village', 'Graufurt', 985, 625, false, 'Ein ärmliches Dorf an der Grenze zu den Grenzlanden.', '', 'Die Bewohner sind von Morvans Kultisten eingeschüchtert.'),
@@ -54,16 +59,16 @@ export function createSeedCampaign(): Campaign {
     m('river', 'Silberlauf', 870, 430, true, 'Der große Fluss Aurelheims, von den Bergen bis ins Westmeer.'),
     m('lake', 'Spiegelsee', 785, 560, true, 'Ein stiller See, dessen Wasser an windstillen Tagen wie Glas wirkt.', 'Fischer erzählen von einem versunkenen Turm.', 'Auf dem Grund liegt der Eingang zu einem alten Elfenheiligtum.'),
     caves,
-    m('ruin', 'Ruinen von Kael-Thorn', 1090, 560, false, 'Die Reste einer Festung aus einem vergessenen Krieg.', '', 'Hauptquartier von Morvan dem Bleichen. Hier sammelt er die Knochen für das Ritual.'),
+    m('ruin', 'Ruinen von Kael-Thorn', 1090, 560, false, 'Die Reste einer Festung aus einem vergessenen Krieg.', '', 'Hauptquartier von Morvan dem Bleichen. Hier sammelt er die Knochen der sechs Helden für das Ritual, das nur bei Vollmond gelingt.'),
     m('dungeon', 'Grabmal des Wurmkönigs', 1190, 385, false, 'Ein in den Fels gehauenes Grab hinter einem Wasserfall.', '', 'Ruhestätte des Wurmkönigs Vharoth. Ziel von Morvans Ritual – Finale von Akt 1.'),
-    m('dungeon', 'Grimmfels-Binge', 1000, 290, false, 'Eine verlassene Zwergenmine.', '', 'Bewohnt von Riesenspinnen. Enthält eine runenverzierte Axt (+1).'),
+    m('dungeon', 'Grimmfels-Binge', 1000, 290, false, 'Eine verlassene Zwergenmine.', '', 'Bewohnt von Riesenspinnen. Heimat von Brann Grimmfels, einem der sieben Helden. Enthält seine runenverzierte Axt (+1).'),
     m('ruin', 'Wüstentempel', 1010, 985, false, 'Ein halb im Sand versunkener Tempel.'),
-    m('special', 'Die Hohle Eiche', 545, 455, false, 'Ein uralter, innen hohler Baum mitten im Raunwald.', '', 'Heimat der Dryade Lysara. Sie weiß, wo die Goblinhöhlen liegen, und verlangt dafür einen Gefallen.'),
-    m('special', 'Turm des Sternsehers', 300, 385, false, 'Ein schlanker Turm auf einer Klippe über dem Westmeer.', '', 'Der Astronom Quillon kann die Schlangensiegel deuten.'),
-    m('special', 'Steinkreis der Alten', 905, 470, false, 'Mannshohe Steine auf einem kahlen Hügel.', '', 'Bei Vollmond öffnet sich hier ein Pfad ins Feenreich.'),
+    m('special', 'Die Hohle Eiche', 545, 455, false, 'Ein uralter, innen hohler Baum mitten im Raunwald.', '', 'Heimat der Dryade Lysara. Sie weiß, wo die Goblinhöhlen liegen. Ihr Gefallen: das verlorene Totenlicht zwischen ihren Wurzeln beseitigen.'),
+    m('special', 'Turm des Sternsehers', 300, 385, false, 'Ein schlanker Turm auf einer Klippe über dem Westmeer.', '', 'Der Astronom Quillon kann das Schlangensiegel deuten und den Tag des Rituals berechnen (nächster Vollmond, sobald alle sechs Gräber leer sind).'),
+    m('special', 'Steinkreis der Alten', 905, 470, false, 'Mannshohe Steine auf einem kahlen Hügel.', '', 'Nur bei Vollmond (15. Tag des Monats) öffnet sich hier ein Pfad ins Feenreich. Zugleich der einzige Ort, an dem Morvan erlöst werden kann.'),
     m('special', 'Schwarzmoor', 1210, 735, false, 'Ein nebliges Moor voller Irrlichter.'),
     m('special', 'Leuchtturm am Sturmkap', 175, 875, false, 'Ein verlassener Leuchtturm an der Südwestküste.'),
-    m('special', 'Kloster Morgenrot', 1050, 805, false, 'Ein Bergkloster, in dem Mönche alte Schriften hüten.', '', 'Bruder Anselm besitzt eine Chronik über Vharoth.'),
+    m('special', 'Kloster Morgenrot', 1050, 805, false, 'Ein Bergkloster, in dem Mönche alte Schriften hüten.', '', 'Bruder Anselm hütet die Chronik über Vharoth. Ein Blatt fehlt.'),
     m('mountain', 'Drachenzahn', 1255, 250, false, 'Ein einzelner, schwarzer Gipfel.', '', 'Hier schläft ein junger Schwarzdrache.'),
   ];
 
@@ -72,9 +77,40 @@ export function createSeedCampaign(): Campaign {
     description: 'Die bekannte Welt.', markers, areas: [], createdAt: now,
   };
 
+  const place = (name: string, x: number, y: number, description: string, dmNotes = '', knownInfo = '') => m('special', name, x, y, true, description, knownInfo, dmNotes);
+  const inn = place('Goldener Krug', 520, 380, 'Die einzige Taverne im Dorf. Aus dem Schornstein steigt immer Rauch.');
+  inn.linkedMapId = tavernId;
+  const graveyard = place('Alter Friedhof', 960, 200, 'Eine Mauer aus Feldsteinen, dahinter schiefe Kreuze und ein großer Stein.', 'Herz der Handlung: Hier liegen die sieben Helden. Jeder Abschnitt der Ritual-Uhr ist ein Grab.', 'Zwei Gräber wurden aufgewühlt. Die Leute sagen, es seien Tiere gewesen.');
+  graveyard.linkedMapId = graveId;
+  const village: GameMap = {
+    id: villageId, name: 'Dornhain', kind: 'local', background: 'parchment', width: 1200, height: 800,
+    description: 'Ein Dorf aus zwanzig Häusern, einer Mühle und zu vielen verschlossenen Fensterläden.', parentLocationId: dornhain.id, createdAt: now, areas: [],
+    markers: [
+      inn, graveyard,
+      place('Haus des Ältesten', 640, 560, 'Bertolts Fachwerkhaus. Über der Tür hängt ein altes, stumpfes Schwert.', 'Das Schwert gehörte Odo Ährenfeld, einem der Sieben.'),
+      place('Die Mühle', 260, 600, 'Das Rad dreht sich, aber der Müller lässt niemanden herein.', 'Er hat Angst um seinen Sohn Jost.'),
+      place('Hennigs Weide', 900, 640, 'Zertrampeltes Gras, ein umgerissener Zaun und Wolle im Stacheldorn.', 'Überlebenskunst SG 10: kleine, nackte Füße, sechs oder sieben Paar. Spuren nach Norden. Nachforschungen SG 13: frisch vergrabener Menschenknochen.'),
+      place('Dorfbrunnen', 580, 460, 'Hier erfährt man alles, was man wissen will, und vieles, was nicht stimmt.'),
+      place('Weg in den Raunwald', 700, 90, 'Ein Trampelpfad verschwindet zwischen den ersten Bäumen.'),
+    ],
+  };
+
+  const cemetery: GameMap = {
+    id: graveId, name: 'Alter Friedhof', kind: 'local', background: 'parchment', width: 1200, height: 800,
+    description: 'Sieben Gräber stehen im Kreis um einen großen Stein.', parentLocationId: graveyard.id, createdAt: now,
+    areas: [area('Der Kreis der Sieben', 380, 200, 460, 400, true, 'Sieben alte Gräber um einen Stein. Zwei sind aufgewühlt, eines hat nie einen Namen getragen.')],
+    markers: [
+      { ...m('special', 'Der große Stein', 610, 400, true, 'Verwitterte Buchstaben, von Moos bedeckt. Die unterste Zeile ist zerstört.', '', 'Fundstück „Die Inschrift der Sieben“ geben. Nachforschungen SG 12: Die siebte Zeile wurde absichtlich herausgemeißelt.') },
+      { ...m('note', 'Aufgewühltes Grab', 470, 290, true, 'Frische Erde, Spatenstiche. Tiere graben keine geraden Kanten.', '', 'Rodrik Falkenstein. Nachforschungen SG 11: grünliches Wachs am Rand.') },
+      { ...m('note', 'Zweites offenes Grab', 740, 290, true, 'Der Sarg ist leer. Der Schmuck liegt noch darin.', '', 'Odo Ährenfeld. Wer Gold liegen lässt, sucht etwas anderes.') },
+      { ...m('secret', 'Das namenlose Grab', 610, 560, false, 'Ein Grabstein ohne Inschrift. Hier wächst kein Gras.', '', 'Das siebte Grab ist und war immer leer. Es gehört Morvan.') },
+      { ...m('door', 'Rostiges Tor', 600, 740, true, 'Es quietscht. Immer.') },
+    ],
+  };
+
   const tavern: GameMap = {
     id: tavernId, name: 'Taverne „Zum Goldenen Krug“', kind: 'local', background: 'parchment', width: 1200, height: 800,
-    description: 'Die einzige Taverne in Dornhain.', parentLocationId: dornhain.id, createdAt: now,
+    description: 'Die einzige Taverne in Dornhain.', parentLocationId: inn.id, createdAt: now,
     areas: [
       area('Schankraum', 80, 80, 620, 420, true, 'Lange Holztische, ein großer Kamin, der Geruch von Eintopf.'),
       area('Küche', 700, 80, 300, 240, true, 'Martas Reich. Kupfertöpfe und Kräuterbündel.'),
@@ -94,11 +130,11 @@ export function createSeedCampaign(): Campaign {
     id: caveId, name: 'Goblinhöhlen', kind: 'dungeon', background: 'grid', width: 1200, height: 800,
     description: 'Höhlensystem der Goblins am Rand des Raunwalds.', parentLocationId: caves.id, createdAt: now,
     areas: [
-      area('Höhleneingang', 40, 320, 200, 160, false, 'Ein dunkler Spalt im Fels, Knochen am Boden.', 'Zwei Goblin-Wachen dösen hier.'),
+      area('Höhleneingang', 40, 320, 200, 160, false, 'Ein dunkler Spalt im Fels, Knochen am Boden.', 'Ein Goblin döst hier, einer hält Wache.'),
       area('Gang', 240, 370, 200, 60, false, 'Ein enger, feuchter Gang.', '', 'corridor'),
-      area('Wachraum', 440, 280, 240, 240, false, 'Ein Lagerfeuer, Schlafstellen aus Fellen.', 'Vier Goblins würfeln hier.'),
+      area('Wachraum', 440, 280, 240, 240, false, 'Ein Lagerfeuer, Schlafstellen aus Fellen.', 'Zwei Goblins würfeln um einen Stiefel. Ab Abschnitt 3 der Uhr „Angst in Dornhain“: Jost, der Müllerssohn, gefesselt in der Ecke.'),
       area('Pferch', 440, 560, 240, 180, false, 'Ein Gatter mit verängstigten Schafen.'),
-      area('Skrabbs Thronsaal', 760, 240, 320, 300, false, 'Ein grob gezimmerter Thron aus Knochen und Holz.', 'Skrabb Zahnlos + zwei Leibwächter. Brief von Morvan in der Truhe.'),
+      area('Skrabbs Thronsaal', 760, 240, 320, 300, false, 'Ein grob gezimmerter Thron aus Knochen und Holz.', 'Skrabb Zahnlos (Goblin-Boss) + Leibwache. Brief mit dem Schlangensiegel in der Truhe. Drei Totenlichter hängen an der Wand.'),
       area('Geheime Schatzkammer', 860, 580, 220, 160, false, 'Eine kleine Kammer.', 'Truhe: 45 Gold, Heiltrank, Ring des Schutzes (+1 RK).', 'secret'),
     ],
     markers: [
@@ -110,30 +146,12 @@ export function createSeedCampaign(): Campaign {
   };
 
   const quests: Quest[] = [
-    { id: uid(), title: 'Der Schatten über Dornhain', description: 'In Dornhain geschehen seltsame Dinge. Findet heraus, was hinter den Vorfällen steckt.', giver: 'Bertolt Ährenfeld', status: 'aktiv', reward: 'Die Dankbarkeit des Dorfes – und vielleicht mehr', locationId: dornhain.id, locationName: 'Dornhain', hints: 'Lichter im Raunwald. Aufgewühlte Gräber auf dem Friedhof?', receivedAt: now, isMain: true, dmNotes: 'Führt über die Goblinhöhlen nach Kael-Thorn und schließlich zum Grabmal des Wurmkönigs.' },
+    { id: uid(), title: 'Der Schatten über Dornhain', description: 'In Dornhain geschehen seltsame Dinge. Findet heraus, was hinter den Vorfällen steckt.', giver: 'Bertolt Ährenfeld', status: 'aktiv', reward: 'Die Dankbarkeit des Dorfes – und vielleicht mehr', locationId: dornhain.id, locationName: 'Dornhain', hints: 'Grünliche Lichter im Raunwald.\nAufgewühlte Gräber auf dem alten Friedhof.', receivedAt: now, isMain: true, dmNotes: 'Friedhof → Goblinhöhlen (Brief) → Kael-Thorn → Grabmal des Wurmkönigs. Die Ritual-Uhr bestimmt, wie viel Zeit bleibt.' },
     { id: uid(), title: 'Die verschwundenen Schafe', description: 'Bauer Hennig vermisst sieben Schafe. Findet sie oder den Dieb.', giver: 'Bauer Hennig', status: 'aktiv', reward: '25 Gold', locationId: dornhain.id, locationName: 'Dornhain', hints: 'Spuren führen nach Norden in den Wald.', receivedAt: now, isMain: false, dmNotes: 'Die Schafe sind im Pferch der Goblinhöhlen.' },
-    { id: uid(), title: 'Ein Brief nach Aurelion', description: 'Ein versiegelter Brief soll Hauptmann Falkenstein erreichen.', giver: 'Ysolde die Graue', status: 'unbekannt', reward: '50 Gold', locationName: 'Aurelion', hints: '', receivedAt: now, isMain: false, dmNotes: 'Ysolde bietet die Quest an, wenn die Gruppe ihr Vertrauen gewinnt.' },
+    { id: uid(), title: 'Ein Brief nach Aurelion', description: 'Ein versiegelter Brief soll Hauptmann Falkenstein erreichen.', giver: 'Ysolde die Graue', status: 'unbekannt', reward: '50 Gold', locationName: 'Aurelion', hints: '', receivedAt: now, isMain: false, dmNotes: 'Ysolde bietet die Quest an, wenn die Uhr „Das Vertrauen der Grauen“ voll ist.' },
   ];
 
-  const npcs: Npc[] = [
-    { id: uid(), name: 'Marta Krugfeld', description: 'Rundliche Wirtin mit Mehl an den Händen und einem lauten Lachen.', personality: 'Herzlich, neugierig, kennt jeden Klatsch.', location: 'Dornhain – Goldener Krug', relation: 'freundlich', knownInfo: 'Hat die Lichter im Wald selbst gesehen.', secrets: 'Ihr verstorbener Mann war Schmuggler – sie kennt den Gang im Keller.', status: 'lebendig', known: true, important: true },
-    { id: uid(), name: 'Bertolt Ährenfeld', description: 'Weißhaariger Dorfältester mit Gehstock.', personality: 'Besorgt, bedächtig, stur.', location: 'Dornhain', relation: 'freundlich', knownInfo: 'Hat die Gruppe gebeten, den Vorfällen nachzugehen.', secrets: 'Hat Angst, dass der alte Fluch des Wurmkönigs zurückkehrt – sein Großvater kämpfte gegen ihn.', status: 'lebendig', known: true, important: true },
-    { id: uid(), name: 'Ysolde die Graue', description: 'Hochgewachsene Frau in grauem Reisemantel, eine Narbe über dem linken Auge.', personality: 'Wortkarg, wachsam, prüfend.', location: 'Dornhain – Goldener Krug', relation: 'neutral', knownInfo: 'Eine Reisende, die seit drei Tagen in der Taverne wohnt.', secrets: 'Agentin des Ordens der Wachenden Flamme. Jagt Morvan seit Jahren.', status: 'lebendig', known: true, important: true },
-    { id: uid(), name: 'Skrabb Zahnlos', description: 'Ein feister Goblinhäuptling mit Krone aus Blech.', personality: 'Feige, gierig, prahlerisch.', location: 'Goblinhöhlen', relation: 'feindlich', knownInfo: '', secrets: 'Arbeitet für Morvan, weil er ihm Gold versprochen hat. Verrät ihn sofort, wenn sein Leben bedroht ist.', status: 'lebendig', known: false, important: false },
-    { id: uid(), name: 'Morvan der Bleiche', description: 'Ein hagerer Nekromant mit pergamentfarbener Haut.', personality: 'Kalt, geduldig, besessen.', location: 'Ruinen von Kael-Thorn', relation: 'feindlich', knownInfo: '', secrets: 'Will den Wurmkönig Vharoth erwecken. Braucht dafür die Knochen von sieben Helden vom Friedhof in Dornhain.', status: 'lebendig', known: false, important: true },
-    { id: uid(), name: 'Hauptmann Elric Falkenstein', description: 'Kommandant der Stadtwache von Aurelion.', personality: 'Pflichtbewusst, misstrauisch gegenüber Abenteurern.', location: 'Aurelion', relation: 'unbekannt', knownInfo: '', secrets: 'Hat Berichte über Kultisten in Graufurt, die der Hof ignoriert.', status: 'lebendig', known: false, important: false },
-  ];
-
-  const enemies: EnemyTemplate[] = [
-    { id: uid(), name: 'Goblin', maxHp: 7, ac: 15, speed: 9, initiativeBonus: 2, attacks: 'Krummsäbel +4 (1W6+2), Kurzbogen +4 (1W6+2)', notes: 'Flinke Flucht: Rückzug oder Verstecken als Bonusaktion.' },
-    { id: uid(), name: 'Goblin-Boss', maxHp: 21, ac: 17, speed: 9, initiativeBonus: 2, attacks: '2× Krummsäbel +4 (1W6+2)', notes: 'Kann einen Treffer auf einen benachbarten Goblin umlenken.' },
-    { id: uid(), name: 'Wolf', maxHp: 11, ac: 13, speed: 12, initiativeBonus: 2, attacks: 'Biss +4 (2W4+2), Ziel kann umgeworfen werden', notes: 'Rudeltaktik: Vorteil, wenn ein Verbündeter neben dem Ziel steht.' },
-    { id: uid(), name: 'Skelett', maxHp: 13, ac: 13, speed: 9, initiativeBonus: 2, attacks: 'Kurzschwert +4 (1W6+2), Kurzbogen +4 (1W6+2)', notes: 'Anfällig für Wuchtschaden.' },
-    { id: uid(), name: 'Zombie', maxHp: 22, ac: 8, speed: 6, initiativeBonus: -2, attacks: 'Hieb +3 (1W6+1)', notes: 'Untote Zähigkeit: Bei 0 TP KON-Rettungswurf, um bei 1 TP zu bleiben.' },
-    { id: uid(), name: 'Bandit', maxHp: 11, ac: 12, speed: 9, initiativeBonus: 1, attacks: 'Krummsäbel +3 (1W6+1), Leichte Armbrust +3 (1W8+1)', notes: '' },
-    { id: uid(), name: 'Ork', maxHp: 15, ac: 13, speed: 9, initiativeBonus: 1, attacks: 'Zweihandaxt +5 (1W12+3)', notes: 'Aggressiv: Bonusaktion Bewegung auf einen Feind zu.' },
-    { id: uid(), name: 'Riesenspinne', maxHp: 26, ac: 14, speed: 9, initiativeBonus: 3, attacks: 'Biss +5 (1W8+3 plus 2W8 Gift)', notes: 'Netz: Ziel wird festgesetzt.' },
-  ];
+  const enemies: EnemyTemplate[] = ENEMY_LIBRARY.map((e) => ({ id: uid(), ...e }));
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -143,7 +161,13 @@ export function createSeedCampaign(): Campaign {
     updatedAt: now,
     revision: 0,
     chapter: 'Kapitel 1 – Ankunft in Dornhain',
-    ingameDate: '3. Tag des Erntemonds',
+    ingameDate: formatDate(START_TIME),
+    time: { ...START_TIME },
+    weatherSeed: Math.floor(Math.random() * 100000) + 1,
+    clocks: seedClocks(),
+    handouts: seedHandouts(),
+    light: null,
+    lastLongRest: START_TIME.day * 24 + START_TIME.hour - 11,
     partyGold: 20,
     partyResources: [
       { id: uid(), name: 'Rationen', current: 10, max: 20 },
@@ -156,26 +180,28 @@ export function createSeedCampaign(): Campaign {
       item('Karte der Umgebung', 'quest', { description: 'Eine grobe Karte von Dornhain und dem Raunwald, gezeichnet von Bertolt.' }),
     ],
     characters: [],
-    maps: [world, tavern, cave],
+    maps: [world, village, cemetery, tavern, cave],
     activeWorldMapId: worldId,
     party: { mapId: worldId, x: dornhain.x, y: dornhain.y, locationId: dornhain.id },
     quests,
     journal: [
-      { id: uid(), date: now, ingameDate: '3. Tag des Erntemonds', title: 'Ankunft in Dornhain', text: 'Unsere Reise führt uns nach Dornhain, einem kleinen Dorf am Rand des Raunwalds. In der Taverne „Zum Goldenen Krug“ hören wir von verschwundenen Schafen und seltsamen Lichtern im Wald.', important: true, tags: ['Beginn'] },
+      { id: uid(), date: now, ingameDate: '3. Tag des Erntemonds', title: 'Ankunft in Dornhain', text: 'Unsere Reise führt uns nach Dornhain, einem kleinen Dorf am Rand des Raunwalds. In der Taverne „Zum Goldenen Krug“ hören wir von verschwundenen Schafen, grünlichen Lichtern im Wald und zwei aufgewühlten Gräbern.', important: true, tags: ['Beginn'] },
     ],
-    npcs,
+    npcs: seedNpcs(),
     enemies,
     combat: null,
     diceLog: [],
     tasks: [
       { id: uid(), text: 'Mit Marta über die Lichter im Wald sprechen', done: false },
       { id: uid(), text: 'Die Spuren bei Hennigs Weide untersuchen', done: false },
+      { id: uid(), text: 'Sich den alten Friedhof ansehen', done: false },
     ],
     dmBriefing:
-      'Hintergrund: Vor 300 Jahren wurde der Wurmkönig Vharoth von sieben Helden besiegt und im Eisenzahn-Gebirge begraben. Die Helden ruhen auf dem Friedhof von Dornhain. ' +
-      'Der Nekromant Morvan der Bleiche will Vharoth erwecken und braucht dafür ihre Knochen. Er hat den Goblinhäuptling Skrabb Zahnlos angeheuert, die Gräber zu plündern – die Goblins stehlen nebenbei Schafe. ' +
-      'Akt 1: Dornhain → Goblinhöhlen (Brief mit Schlangensiegel) → Ruinen von Kael-Thorn → Grabmal des Wurmkönigs. ' +
-      'Verbündete: Ysolde die Graue (Orden der Wachenden Flamme), die Dryade Lysara (Hohle Eiche), der Sterndeuter Quillon (Turm des Sternsehers). ' +
-      'Ton: Abenteuerlich, für Einsteiger – Kämpfe eher leicht, Rätsel und Gespräche wichtig.',
+      'HINTERGRUND: Vor 300 Jahren (im Jahr 742) bezwangen sieben Helden den Wurmkönig Vharoth. Den letzten Stoß führte der Jüngste, Morvan. Das Blut des Wurms verfluchte ihn: Er kann nicht sterben. Aus Angst verstießen ihn die anderen, meldeten ihn als gefallen und meißelten später seinen Namen vom Stein. Sechs ruhen auf dem Friedhof von Dornhain, das siebte Grab ist leer. ' +
+      'PLAN DES GEGNERS: Morvan der Bleiche will Vharoth wecken, damit sein Fluch endet. Dafür braucht er die Knochen der sechs und sich selbst als siebten, bei Vollmond, am Grabmal des Wurmkönigs. Der Goblinhäuptling Skrabb plündert für ihn die Gräber. Grüne Totenlichter zeigen den Goblins, unter welchem Stein sie graben müssen – das sind die „Lichter im Wald“. Die Schafe stehlen sie nebenbei. ' +
+      'AKT 1: Dornhain und Friedhof → Goblinhöhlen (Brief mit Schlangensiegel) → Turm des Sternsehers oder Kloster Morgenrot (Wahrheit über den Siebten) → Ruinen von Kael-Thorn → Grabmal des Wurmkönigs. ' +
+      'ZWEI ENDEN: Morvan besiegen, oder ihm bei Vollmond am Steinkreis der Alten seinen Namen zurückgeben. Beides ist gültig. Verrate die Wahrheit über den siebten Helden nur Stück für Stück. ' +
+      'VERBÜNDETE: Ysolde die Graue (Orden der Wachenden Flamme), die Dryade Lysara, der Sterndeuter Quillon, Bruder Anselm, Hauptmann Falkenstein. ' +
+      'TON: abenteuerlich, warm, manchmal unheimlich. Für Einsteiger: Kämpfe eher leicht, Rätsel und Gespräche wichtig. Jeder Hinweis soll auf mindestens zwei Wegen zu finden sein.',
   };
 }

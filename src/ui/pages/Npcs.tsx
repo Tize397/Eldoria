@@ -4,7 +4,9 @@ import type { Npc, NpcRelation, NpcStatus } from '../../core/types';
 import { NPC_RELATION_LABELS, NPC_STATUS_LABELS } from '../../core/rules';
 import { useCampaign, useDm, useUpdate } from '../../state/store';
 import { uid } from '../../core/id';
-import { Badge, ConfirmButton, DmOnly, EmptyState, Field, ImagePicker, Modal, PageHeader, Portrait, cn } from '../components';
+import { Badge, ConfirmButton, DmOnly, EmptyState, Field, ImagePicker, Modal, PageHeader, cn } from '../components';
+import { AppearanceEditor, NpcPortrait } from '../figure';
+import { guessLook } from '../../core/avatar/npc';
 
 const REL_TONE: Record<NpcRelation, 'green' | 'gold' | 'gray' | 'red' | 'blue'> = { verbuendet: 'green', freundlich: 'green', neutral: 'gray', misstrauisch: 'gold', feindlich: 'red', unbekannt: 'gray' };
 
@@ -26,7 +28,7 @@ export function NpcsPage() {
           {list.map((n) => (
             <article key={n.id} className={cn('card p-4', !n.known && 'border-dashed border-arcane-500/40')} data-testid="npc-card" data-name={n.name}>
               <div className="flex gap-3">
-                <Portrait src={n.image} name={n.name} size={64} />
+                <NpcPortrait n={n} size={84} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-display text-lg leading-tight text-gold-300">{n.important && <Star size={13} className="mr-1 inline text-gold-500" />}{n.name}</h3>
@@ -37,6 +39,7 @@ export function NpcsPage() {
                     {n.status !== 'lebendig' && <Badge tone={n.status === 'tot' ? 'red' : 'gray'}>{NPC_STATUS_LABELS[n.status]}</Badge>}
                     {!n.known && <Badge tone="blue"><EyeOff size={11} /> der Gruppe unbekannt</Badge>}
                   </div>
+                  <TrustBar v={n.trust ?? 0} />
                   {n.location && <div className="mt-1 flex items-center gap-1 text-xs text-parchment-200/60"><MapPin size={12} /> {n.location}</div>}
                 </div>
               </div>
@@ -46,6 +49,7 @@ export function NpcsPage() {
                 <div className="mt-2 space-y-2 text-sm">
                   {n.personality && <div><span className="label">Persönlichkeit</span><p className="text-parchment-200/85">{n.personality}</p></div>}
                   {n.knownInfo && <div><span className="label">Bekannte Informationen</span><p className="whitespace-pre-line text-parchment-200/85">{n.knownInfo}</p></div>}
+                  {!!n.memories?.length && <div><span className="label">Erinnert sich an euch</span><ul className="list-disc pl-5 text-parchment-200/85">{n.memories.map((m, i) => <li key={i}>{m}</li>)}</ul></div>}
                   <DmOnly label="Geheimnisse – nur Spielleiter"><p className="whitespace-pre-line" data-testid="npc-secret">{n.secrets || '—'}</p></DmOnly>
                 </div>
               )}
@@ -58,28 +62,45 @@ export function NpcsPage() {
   );
 }
 
+const TRUST = ['Todfeind', 'Hass', 'Argwohn', 'offen', 'wohlgesinnt', 'vertraut', 'treu ergeben'];
+/** Vertrauen von −3 bis +3 als kleine Leiste. */
+function TrustBar({ v }: { v: number }) {
+  return (
+    <div className="mt-1.5 flex items-center gap-1" title={`Vertrauen ${v > 0 ? '+' : ''}${v}`} data-testid="npc-trust" data-trust={v}>
+      {[-3, -2, -1, 1, 2, 3].map((i) => <span key={i} className={cn('h-1.5 w-4 rounded-full', v < 0 && i < 0 && i >= v ? 'bg-blood-500' : v > 0 && i > 0 && i <= v ? 'bg-moss-500' : 'bg-ink-600')} />)}
+      <span className="ml-1 text-[11px] text-parchment-200/55">{TRUST[v + 3]}</span>
+    </div>
+  );
+}
+
 function NpcEditor({ npc, onClose, onDelete }: { npc?: Npc; onClose: () => void; onDelete?: () => void }) {
   const dm = useDm();
   const update = useUpdate();
-  const [n, setN] = useState<Npc>(() => npc ?? { id: uid(), name: '', description: '', personality: '', location: '', relation: 'neutral', knownInfo: '', secrets: '', status: 'lebendig', known: !dm, important: false });
+  const [n, setN] = useState<Npc>(() => npc ?? { id: uid(), name: '', description: '', personality: '', location: '', relation: 'neutral', knownInfo: '', secrets: '', status: 'lebendig', known: !dm, important: false, trust: 0, memories: [] });
+  const [face, setFace] = useState(false);
   const set = <K extends keyof Npc>(k: K, v: Npc[K]) => setN((p) => ({ ...p, [k]: v }));
   const save = () => {
     if (!n.name.trim()) return;
-    update((d) => { const i = d.npcs.findIndex((x) => x.id === n.id); if (i >= 0) d.npcs[i] = { ...n, name: n.name.trim() }; else d.npcs.push({ ...n, name: n.name.trim() }); });
+    const done = { ...n, name: n.name.trim(), memories: (n.memories ?? []).map((m) => m.trim()).filter(Boolean) };
+    update((d) => { const i = d.npcs.findIndex((x) => x.id === n.id); if (i >= 0) d.npcs[i] = done; else d.npcs.push(done); });
     onClose();
   };
   return (
     <Modal open onClose={onClose} title={npc ? 'Person bearbeiten' : 'Neue Person'} wide footer={<>{onDelete && <ConfirmButton className="btn-danger mr-auto" confirmText="Wirklich löschen?" onConfirm={() => { onDelete(); onClose(); }}><Trash2 size={15} /> Löschen</ConfirmButton>}<button className="btn-ghost" onClick={onClose}>Abbrechen</button><button className="btn-primary" disabled={!n.name.trim()} onClick={save} data-testid="npc-save">Speichern</button></>}>
       <div className="mb-4 flex items-center gap-3">
-        <Portrait src={n.image} name={n.name || '?'} size={72} />
+        <NpcPortrait n={n} size={84} />
+        {!n.image && <button className="btn-secondary" onClick={() => { if (!n.look) set('look', guessLook(n)); setFace(!face); }}>Aussehen</button>}
         <ImagePicker className="btn-secondary" onPick={(img) => set('image', img)}><Camera size={16} /> Bild</ImagePicker>
         {n.image && <button className="btn-ghost text-xs" onClick={() => set('image', undefined)}>Bild entfernen</button>}
       </div>
+      {face && n.look && <div className="mb-4 rounded-xl border border-gold-700/25 p-3"><AppearanceEditor value={n.look} onChange={(l) => set('look', l)} /></div>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name"><input className="input" autoFocus value={n.name} onChange={(e) => set('name', e.target.value)} data-testid="npc-name" /></Field>
         <Field label="Aufenthaltsort"><input className="input" value={n.location} onChange={(e) => set('location', e.target.value)} /></Field>
         <Field label="Beziehung zur Gruppe"><select className="input" value={n.relation} onChange={(e) => set('relation', e.target.value as NpcRelation)}>{(Object.keys(NPC_RELATION_LABELS) as NpcRelation[]).map((r) => <option key={r} value={r}>{NPC_RELATION_LABELS[r]}</option>)}</select></Field>
         <Field label="Status"><select className="input" value={n.status} onChange={(e) => set('status', e.target.value as NpcStatus)}>{(Object.keys(NPC_STATUS_LABELS) as NpcStatus[]).map((r) => <option key={r} value={r}>{NPC_STATUS_LABELS[r]}</option>)}</select></Field>
+        <Field label={`Vertrauen: ${TRUST[(n.trust ?? 0) + 3]}`}><input type="range" min={-3} max={3} value={n.trust ?? 0} onChange={(e) => set('trust', parseInt(e.target.value))} className="w-full accent-gold-500" aria-label="Vertrauen" /></Field>
+        <Field label="Erinnerungen an euch" hint="Eine pro Zeile"><textarea className="input" rows={2} value={(n.memories ?? []).join('\n')} onChange={(e) => set('memories', e.target.value.split('\n'))} /></Field>
         <Field label="Beschreibung" className="sm:col-span-2"><textarea className="input" rows={3} value={n.description} onChange={(e) => set('description', e.target.value)} data-testid="npc-description" /></Field>
         <Field label="Persönlichkeit" className="sm:col-span-2"><textarea className="input" rows={2} value={n.personality} onChange={(e) => set('personality', e.target.value)} /></Field>
         <Field label="Bekannte Informationen" className="sm:col-span-2"><textarea className="input" rows={2} value={n.knownInfo} onChange={(e) => set('knownInfo', e.target.value)} /></Field>

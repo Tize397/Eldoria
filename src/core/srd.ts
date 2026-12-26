@@ -148,12 +148,12 @@ export function emptyCharacter(): Character {
     abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
     hp: 8, maxHp: 8, tempHp: 0, ac: 10, acMode: 'auto', acMisc: 0, acMiscLabel: '', appearance: defaultAppearance(), speed: 9, initiativeMisc: 0, hitDie: 8,
     savingThrows: [], skills: {}, attacks: [], classFeatures: [], traits: [], spells: [], spellSlots: [],
-    conditions: [], inventory: [], gold: 10, deathSaves: { successes: 0, failures: 0 }, notes: '',
+    conditions: [], inventory: [], gold: 10, deathSaves: { successes: 0, failures: 0 }, notes: '', hitDiceUsed: 0, featureUses: {}, goal: '', flaw: '', bond: '', heroPoint: true,
   };
 }
 
 /** Baut einen spielbaren Stufe-1-Charakter aus Volk, Klasse und Basisattributen. */
-export function buildCharacter(opts: { name: string; player: string; race: string; className: string; base: Record<Ability, number>; skills: SkillId[]; background: string; backstory: string; portrait?: string; appearance?: Character['appearance'] }): Character {
+export function buildCharacter(opts: { name: string; player: string; race: string; className: string; base: Record<Ability, number>; skills: SkillId[]; background: string; backstory: string; portrait?: string; appearance?: Character['appearance']; goal?: string; flaw?: string; bond?: string }): Character {
   const race = RACES.find((r) => r.name === opts.race) ?? RACES[0];
   const cls = CLASSES.find((c) => c.name === opts.className) ?? CLASSES[0];
   const abilities = { ...opts.base };
@@ -168,7 +168,7 @@ export function buildCharacter(opts: { name: string; player: string; race: strin
   const ch: Character = {
     ...emptyCharacter(),
     name: opts.name.trim(), player: opts.player.trim(), race: race.name, className: cls.name,
-    background: opts.background, backstory: opts.backstory, portrait: opts.portrait,
+    background: opts.background, backstory: opts.backstory, portrait: opts.portrait, goal: opts.goal ?? '', flaw: opts.flaw ?? '', bond: opts.bond ?? '',
     appearance: opts.appearance ?? defaultAppearance(race.name),
     abilities, hp: maxHp, maxHp, speed: race.speed, hitDie: cls.hitDie,
     acMode: 'auto', acMisc: cls.name === 'Kämpfer' ? 1 : 0, acMiscLabel: cls.name === 'Kämpfer' ? 'Kampfstil Verteidigung' : '',

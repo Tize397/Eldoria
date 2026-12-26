@@ -3,9 +3,13 @@ import type { Campaign, Character, Item } from './types';
 import { ABILITIES, type Ability } from './types';
 import { DEATH_LABELS, deathState, gridDistanceMeters, ABILITY_LABELS, abilityMod, fmtMod, initiative, passivePerception, proficiencyBonus, attackBonus, spellSaveDc, spellAttackBonus, spellMod, savingThrowBonus, skillBonus, SKILLS, MARKER_LABELS, NPC_RELATION_LABELS, NPC_STATUS_LABELS, CATEGORY_LABELS } from './rules';
 import { spellInfo } from './spells';
-import { allEnemyTemplates, ENCOUNTERS } from './encounters';
+import { allEnemyTemplates, visibleEncounters } from './encounters';
 import { ARENAS, ARENA_BY_ID, type Terrain } from './arenas';
 import { cellName, colName } from './grid';
+import { traitText } from './monsters';
+import { absHour, clockText, dayPart, DAYPART_LABELS, moon, weather, WEATHER } from './time';
+import { FEATURE_USES, hasFeature, usesLeft } from './features';
+import { hitDiceLeft } from './progression';
 import { catalogForDm } from './catalog';
 import { CHANGE_FORMAT_HELP } from './changeFormat';
 import { effectiveStats, formatAcParts, fmtDamage, gearOf, SLOT_LABELS } from './equipment';
@@ -49,6 +53,12 @@ function charBlock(c: Character): string {
     });
   }
   if (c.classFeatures.length || c.traits.length) lines.push(`Fähigkeiten: ${[...c.classFeatures, ...c.traits].map((f) => f.name).join(', ')}`);
+  const lim = Object.keys(FEATURE_USES).filter((n) => hasFeature(c, n) && FEATURE_USES[n].max(c) < 90);
+  if (lim.length) lines.push(`Einsätze: ${lim.map((n) => `${n} ${usesLeft(c, n)}/${FEATURE_USES[n].max(c)} (nach ${FEATURE_USES[n].rest === 'kurz' ? 'kurzer' : 'langer'} Rast)`).join(', ')}`);
+  lines.push(`Trefferwürfel: ${hitDiceLeft(c)}/${c.level} W${c.hitDie}${c.heroPoint ? ' | Heldenmut: vorhanden' : ''}`);
+  if (c.goal) lines.push(`ZIEL: ${c.goal}`);
+  if (c.flaw) lines.push(`SCHWÄCHE: ${c.flaw}`);
+  if (c.bond) lines.push(`BINDUNG: ${c.bond}`);
   lines.push(`Zustände: ${c.conditions.length ? c.conditions.join(', ') : 'keine'}`);
   if (c.hp === 0) lines.push(`Bei 0 TP: ${DEATH_LABELS[deathState(c)]} – Rettungswürfe gegen den Tod: ${c.deathSaves.successes}/3 Erfolge, ${c.deathSaves.failures}/3 Fehlschläge`);
   lines.push(`Gold: ${c.gold}`);
@@ -63,12 +73,27 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
   const loc = c.party.locationId ? allMarkers.find((x) => x.mk.id === c.party.locationId) : undefined;
 
   out.push(`# ELDORIA – Spielstand für den Dungeon Master`);
-  out.push(`Kampagne: ${c.name} | ${c.chapter || 'Kein Kapitel'} | Spieldatum: ${c.ingameDate || '–'} | Stand: Revision ${c.revision}, ${new Date().toLocaleString('de-DE')}`);
+  out.push(`Kampagne: ${c.name} | ${c.chapter || 'Kein Kapitel'} | Spieldatum: ${c.ingameDate || '–'}, ${clockText(c.time)} (${DAYPART_LABELS[dayPart(c.time)]}) | Stand: Revision ${c.revision}, ${new Date().toLocaleString('de-DE')}`);
   out.push(`Hinweis: Die Eldoria-App ist die verbindliche Quelle für alle Spielwerte. Bitte keine Werte erfinden, sondern die hier genannten verwenden.`);
   if (opts.includeDmSecrets) out.push(`⚠ Enthält Spielleiter-Geheimnisse – nicht vor den Spielern vorlesen.`);
   out.push('');
   out.push(`## Aufenthaltsort`);
   out.push(loc ? `${loc.mk.name} (${MARKER_LABELS[loc.mk.type]}, Karte „${loc.map.name}“)${loc.mk.description ? ` – ${loc.mk.description}` : ''}` : `Freie Position auf der Karte „${world.name}“ (x ${Math.round(c.party.x)}, y ${Math.round(c.party.y)})`);
+  const mo = moon(c.time), wx = weather(c);
+  out.push(`Wetter: ${WEATHER[wx].label}${WEATHER[wx].effect ? ` (${WEATHER[wx].effect})` : ''}. Mond: ${mo.name}, nächster Vollmond ${mo.toFull === 0 ? 'heute' : `in ${mo.toFull} Tagen`}. Licht der Gruppe: ${c.light ? `${c.light.kind} (noch ${Math.round(c.light.hoursLeft * 60)} Minuten)` : 'keines'}. Letzte lange Rast vor ${Math.max(0, Math.round(absHour(c.time) - c.lastLongRest))} Stunden.`);
+  const clocks = c.clocks.filter((k) => opts.includeDmSecrets || k.visible);
+  if (clocks.length) {
+    out.push('');
+    out.push(`## Uhren (die Welt läuft weiter)`);
+    clocks.forEach((k) => {
+      out.push(`- ${k.name}${k.visible ? '' : ' [VERBORGEN – den Spielern nie nennen]'}: ${k.filled} von ${k.segments}${k.paused ? ', angehalten' : k.everyDays && k.filled < k.segments ? `, rückt alle ${k.everyDays} Tage vor` : ''}. ${k.description}`);
+      if (opts.includeDmSecrets) {
+        if (k.dmNotes) out.push(`  SL: ${k.dmNotes}`);
+        const next = k.steps[k.filled];
+        if (next) out.push(`  Als Nächstes: ${[next.text, next.dm && `(${next.dm})`].filter(Boolean).join(' ')}`);
+      }
+    });
+  }
   out.push('');
   out.push(`## Gruppe`);
   if (!c.characters.length) out.push('Noch keine Charaktere angelegt – die Spieler erstellen sie in der App (Helden → Neuer Held).');
@@ -105,11 +130,18 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
   out.push(openTasks.length ? openTasks.map((t) => `- ${t.text}`).join('\n') : 'Keine.');
   out.push('');
 
+  const papers = c.handouts.filter((h) => opts.includeDmSecrets || h.found);
+  if (papers.length) {
+    out.push(`## Fundstücke (liest die Gruppe in der App)`);
+    papers.forEach((h) => out.push(`- ${h.title}${h.found ? (h.sealed ? ' [bei der Gruppe, noch versiegelt]' : ' [bei der Gruppe]') : ' [noch nicht gefunden – mit „giveHandout“ geben]'}${opts.includeDmSecrets ? `: „${h.text.replace(/\s*\n+\s*/g, ' / ')}“${h.dmNotes ? ` SL: ${h.dmNotes}` : ''}` : ''}`));
+    out.push('');
+  }
+
   const npcs = c.npcs.filter((n) => opts.includeDmSecrets || n.known);
-  out.push(`## Wichtige NPCs`);
+  out.push(`## Personen (vollständig – niemanden doppelt erfinden)`);
   if (!npcs.length) out.push('Keine.');
   npcs.forEach((n) => {
-    out.push(`- ${n.name}${!n.known ? ' [der Gruppe noch unbekannt]' : ''} – ${n.location || '?'} – ${NPC_RELATION_LABELS[n.relation]}, ${NPC_STATUS_LABELS[n.status]}. ${n.description}${n.personality ? ` Persönlichkeit: ${n.personality}` : ''}${n.knownInfo ? ` Bekannt: ${n.knownInfo}` : ''}`);
+    out.push(`- ${n.name}${!n.known ? ' [der Gruppe noch unbekannt]' : ''} – ${n.location || '?'} – ${NPC_RELATION_LABELS[n.relation]}, ${NPC_STATUS_LABELS[n.status]}. ${n.description}${n.personality ? ` Persönlichkeit: ${n.personality}` : ''}${n.knownInfo ? ` Bekannt: ${n.knownInfo}` : ''}${n.trust ? ` Vertrauen ${n.trust > 0 ? '+' : ''}${n.trust}.` : ''}${n.memories?.length ? ` Erinnert sich: ${n.memories.join('; ')}.` : ''}`);
     if (opts.includeDmSecrets && n.secrets) out.push(`  GEHEIMNIS: ${n.secrets}`);
   });
   out.push('');
@@ -145,14 +177,14 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
 
   out.push('');
   out.push(`## Gegner (Werte für Kämpfe)`);
-  allEnemyTemplates(c).forEach((e) => out.push(`- ${e.name}: TP ${e.maxHp}, RK ${e.ac}, Bewegung ${e.speed} m, Initiative ${fmtMod(e.initiativeBonus)}, Angriffe: ${e.attacks}${e.notes ? `. ${e.notes}` : ''}`));
+  allEnemyTemplates(c).filter((e) => opts.includeDmSecrets || !e.hidden).forEach((e) => out.push(`- ${e.name}: TP ${e.maxHp}, RK ${e.ac}, Bewegung ${e.speed} m, Initiative ${fmtMod(e.initiativeBonus)}, Angriffe: ${e.attacks}${(e.multi ?? 1) > 1 ? ` (${e.multi} pro Zug)` : ''}, ${e.xp ?? 0} EP.${e.traits?.length ? ` ${traitText(e.traits)}` : ''}${e.notes ? ` ${e.notes}` : ''}`));
 
   out.push('');
   out.push(`## Kampfarenen (für „startCombat“ – ID angeben)`);
   const byTheme = new Map<string, string[]>();
   ARENAS.forEach((a) => byTheme.set(a.theme, [...(byTheme.get(a.theme) ?? []), `${a.id} ${a.name} (${a.cols}×${a.rows})`]));
   byTheme.forEach((list, theme) => out.push(`- ${theme}: ${list.join('; ')}`));
-  out.push(`Fertige Begegnungen: ${ENCOUNTERS.map((e) => `${e.name} [${e.arena}: ${e.enemies.map((x) => `${x.count}× ${x.name}`).join(', ')}]`).join('; ')}`);
+  out.push(`Fertige Begegnungen: ${visibleEncounters(c, opts.includeDmSecrets).map((e) => `${e.name} [${e.arena}: ${e.enemies.map((x) => `${x.count}× ${x.name}`).join(', ')}]`).join('; ')}`);
 
   out.push('');
   out.push(`## Ausrüstungskatalog (diese Namen verwenden – Werte und Aussehen ergänzt die App automatisch)`);
@@ -165,6 +197,12 @@ export function buildDmSummary(c: Campaign, opts: SummaryOptions): string {
   out.push(`- Für einen Kampf: Gib im JSON „startCombat“ mit Arena-ID und Gegnern aus der Gegnerliste an, optional mit „positions“ (Einheit → Feld). Ein noch offener Kampf wird dabei ersetzt. Die App stellt alles auf, die Spieler würfeln Initiative.`);
   out.push(`- Positionen: Felder heißen wie beim Schach – Spalte als Buchstabe (A = links), Zeile als Zahl (1 = oben), z. B. „C5“. 1 Feld = 1,5 m, auch diagonal. Nahkampf nur auf Nachbarfelder; Fernkampf jenseits der normalen Reichweite oder mit Feind direkt daneben mit Nachteil. Blockierende Felder (Bäume, Felsen, Wasser, Wände …) kann man nicht betreten.`);
   out.push(`- Sag Bewegungen immer mit Feld an („Goblin 2 läuft nach K7“). Im Protokoll: „moveUnit“; Schaden an Gegnern: „unitHp“.`);
+  out.push(`- Schwierigkeit: Gib bei startCombat „fit“ (leicht, mittel, schwer) an, dann passt die App die Gegnerzahl an die Gruppe an. Nach einem Kampf vergibt die App Erfahrung und Gold selbst – nicht zusätzlich ausgeben.`);
+  out.push(`- Die App regelt im Kampf: eine Aktion, eine Bonusaktion, eine Reaktion pro Zug, Gelegenheitsangriffe, Deckung, Sichtlinie, Dunkelheit, Zustände, Konzentration und die Besonderheiten der Gegner. Du beschreibst, was daraus wird.`);
+  out.push(`- Zeit zählt: Reisen, Rasten und Suchen kosten Zeit („advanceTime“, „moveParty“ mit „hours“). Uhren rücken mit den Tagen vor. Kündige Folgen an, bevor sie eintreten, und lass die Gruppe Uhren durch gute Ideen anhalten oder zurückdrehen.`);
+  out.push(`- Jede neue Person kommt ins Protokoll („addNpc“), jede Veränderung auch („updateNpc“, „trust“ mit kurzer Erinnerung). Personen verhalten sich nach ihrem Vertrauen und ihren Erinnerungen.`);
+  out.push(`- Ziele, Schwächen und Bindungen der Helden stehen oben. Greif in jeder Sitzung mindestens eines davon auf. Spielt jemand seine Schwäche aus, obwohl es schadet: „heroPoint“.`);
+  out.push(`- Briefe, Inschriften und Aushänge gibst du als Fundstück („giveHandout“ oder „addHandout“), statt sie nur vorzulesen.`);
   out.push(`- Helden bei 0 TP würfeln in ihrem Zug Rettungswürfe gegen den Tod (ab 10 Erfolg, 1 = zwei Fehlschläge, 20 = steht mit 1 TP auf). Schaden bei 0 TP = Fehlschlag, kritisch = zwei. Heilung weckt sofort.`);
   out.push(`- Gegenstände immer mit Namen aus dem Katalog vergeben.`);
   out.push(`- Wenn wir „Änderungen bitte“ sagen, fasse alle Änderungen seit der letzten Zusammenfassung als JSON in genau diesem Format zusammen (nur benötigte Einträge; Namen exakt wie oben; Ziel „Gruppe“ für das Gruppeninventar; delta negativ = Abzug):`);

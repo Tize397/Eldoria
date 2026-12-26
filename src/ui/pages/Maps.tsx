@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { Plus, MapPin, Flag, Hand, MousePointer2, Square, Pencil, Trash2, Eye, EyeOff, ArrowLeft, Map as MapIcon, ScrollText, Users, ExternalLink, Crosshair, ImagePlus, X } from 'lucide-react';
+import { Plus, MapPin, Flag, Hand, MousePointer2, Square, Pencil, Trash2, Eye, EyeOff, ArrowLeft, Map as MapIcon, ScrollText, Users, ExternalLink, Crosshair, Footprints, ImagePlus, X } from 'lucide-react';
 import type { GameMap, MapArea, MapMarker, MarkerType, MapKind, MapBackground } from '../../core/types';
 import { MARKER_LABELS, WORLD_MARKER_TYPES, LOCAL_MARKER_TYPES, QUEST_STATUS_LABELS } from '../../core/rules';
 import { useCampaign, useDm, useUpdate, useToast } from '../../state/store';
+import { walkTo } from '../../state/world';
+import { TravelDialog } from '../world';
 import { uid } from '../../core/id';
 import { Badge, ConfirmButton, DmOnly, EmptyState, Field, ImagePicker, Modal, NumberInput, PageHeader, cn } from '../components';
 import { PanZoom, RasterLayer, type PanZoomHandle } from '../maps/PanZoom';
@@ -146,6 +148,7 @@ export function MapPage({ id }: { id?: string }) {
   const pz = useRef<PanZoomHandle>(null);
   const [mode, setMode] = useState<Mode>('view');
   const [sel, setSel] = useState<Sel>(null);
+  const [trip, setTrip] = useState<MapMarker | null>(null);
   const [newAt, setNewAt] = useState<{ x: number; y: number } | null>(null);
   const [editMarker, setEditMarker] = useState<MapMarker | null>(null);
   const [editArea, setEditArea] = useState<MapArea | null>(null);
@@ -186,6 +189,9 @@ export function MapPage({ id }: { id?: string }) {
     toast(locationId ? `Die Gruppe ist jetzt in ${map.markers.find((m) => m.id === locationId)?.name}.` : 'Neue Position der Gruppe gesetzt.', 'success');
     setMode('view');
   };
+
+  /** Auf einer Detailkarte sind es nur ein paar Minuten zu Fuß. */
+  const goLocal = (m: MapMarker) => { walkTo(map.id, m); toast(`Ihr geht zu ${m.name}.`, 'success'); };
 
   const onTap = (pt: { x: number; y: number }) => {
     if (pt.x < 0 || pt.y < 0 || pt.x > map.width || pt.y > map.height) return;
@@ -262,6 +268,7 @@ export function MapPage({ id }: { id?: string }) {
 
   return (
     <div className="-mx-4 md:mx-0">
+      {trip && <TravelDialog to={trip} onClose={() => { setTrip(null); setSel(null); }} />}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-4 md:px-0">
         <div className="min-w-0">
           <a href={parent ? `#/karten/${parent.map.id}` : '#/karte'} className="inline-flex items-center gap-1 text-sm text-parchment-200/60 hover:text-gold-300"><ArrowLeft size={15} /> {parent ? parent.map.name : 'Alle Karten'}</a>
@@ -290,7 +297,7 @@ export function MapPage({ id }: { id?: string }) {
         overlay={(selMarker || selArea) && (
           <div className="absolute inset-x-2 bottom-2 max-h-[60%] overflow-y-auto rounded-2xl border border-gold-600/40 bg-ink-850/95 p-4 shadow-2xl backdrop-blur animate-fadein md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[360px]" data-testid="map-info">
             <button className="absolute right-2 top-2 btn-ghost !min-h-[36px] !px-2" onClick={() => setSel(null)} aria-label="Info schließen"><X size={18} /></button>
-            {selMarker && <MarkerInfo m={selMarker} map={map} onEdit={() => setEditMarker(selMarker)} onParty={() => setParty(selMarker.x, selMarker.y, selMarker.id)} onCreateMap={() => setNewMapFor(selMarker)} onDelete={() => { updMap((m) => { m.markers = m.markers.filter((x) => x.id !== selMarker.id); }); setSel(null); }} />}
+            {selMarker && <MarkerInfo m={selMarker} map={map} onEdit={() => setEditMarker(selMarker)} onParty={() => (map.kind === 'world' ? setTrip(selMarker) : goLocal(selMarker))} onCreateMap={() => setNewMapFor(selMarker)} onDelete={() => { updMap((m) => { m.markers = m.markers.filter((x) => x.id !== selMarker.id); }); setSel(null); }} />}
             {selArea && <AreaInfo a={selArea} onEdit={() => setEditArea(selArea)} onToggle={() => updMap((m) => { const a = m.areas.find((x) => x.id === selArea.id); if (a) a.discovered = !a.discovered; })} onDelete={() => { updMap((m) => { m.areas = m.areas.filter((x) => x.id !== selArea.id); }); setSel(null); }} />}
           </div>
         )}
@@ -401,7 +408,7 @@ function MarkerInfo({ m, map, onEdit, onParty, onCreateMap, onDelete }: { m: Map
         </button>
       </DmOnly></div>
       <div className="mt-4 grid grid-cols-2 gap-2">
-        {!isParty && <button className="btn-primary col-span-2" onClick={onParty} data-testid="party-here"><Flag size={15} /> Gruppe hierher</button>}
+        {!isParty && <button className="btn-primary col-span-2" onClick={onParty} data-testid="party-here">{map.kind === 'world' ? <><Footprints size={15} /> Hierher reisen</> : <><Footprints size={15} /> Hingehen</>}</button>}
         {linked ? <button className="btn-secondary col-span-2" onClick={() => navigate(`karten/${linked.id}`)}><ExternalLink size={15} /> {linked.name} öffnen</button> : <button className="btn-secondary col-span-2" onClick={onCreateMap}><Plus size={15} /> Detailkarte anlegen</button>}
         <button className="btn-secondary" onClick={onEdit} data-testid="marker-edit"><Pencil size={15} /> Bearbeiten</button>
         <ConfirmButton className="btn-danger" confirmText="Löschen?" onConfirm={onDelete}><Trash2 size={15} /> Löschen</ConfirmButton>

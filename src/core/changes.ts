@@ -6,7 +6,9 @@ import { applyHpChange, gridDistanceMeters, levelForXp } from './rules';
 import { uid } from './id';
 import { item as makeItem } from './seed';
 import { equipItem, unequipItem, detectGear } from './equipment';
-import { createCombat, findTemplate, isBlocked } from './encounters';
+import { createCombat, findTemplate, isBlocked, rateThreat, scaleEnemies, threat } from './encounters';
+import { applyLevelUp, applyLongRest, COMBAT_CONDITIONS } from './progression';
+import { absHour, advance, clockText, formatDate, newClock, parseDate, tickClock } from './time';
 import { cellName, colName, parseCell } from './grid';
 import { findCatalog, itemFromCatalog } from './catalog';
 import { findArena } from './arenas';
@@ -36,7 +38,7 @@ export const changeSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('spellSlot'), character: target, level: z.number().int().min(1).max(9), delta: z.number().int().min(-9).max(9) }),
   z.object({ op: z.literal('resource'), name, delta: z.number().int().min(-1000).max(1000) }),
   z.object({ op: z.literal('discoverLocation'), location: name }),
-  z.object({ op: z.literal('moveParty'), location: name }),
+  z.object({ op: z.literal('moveParty'), location: name, hours: z.number().min(0).max(240).optional() }),
   z.object({ op: z.literal('addLocation'), name, type: z.enum(markerTypes), x: z.number(), y: z.number(), description: text.optional(), discovered: z.boolean().optional() }),
   z.object({ op: z.literal('addQuest'), quest: z.object({ title: name, description: text.optional(), giver: z.string().max(120).optional(), reward: z.string().max(300).optional(), location: z.string().max(120).optional(), hints: text.optional(), status: z.enum(questStatuses).optional(), isMain: z.boolean().optional() }) }),
   z.object({ op: z.literal('questStatus'), quest: name, status: z.enum(questStatuses) }),
@@ -47,10 +49,19 @@ export const changeSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('setIngameDate'), date: z.string().min(1).max(80) }),
   z.object({ op: z.literal('addTask'), text: z.string().min(1).max(300) }),
   z.object({ op: z.literal('completeTask'), text: z.string().min(1).max(300) }),
-  z.object({ op: z.literal('startCombat'), name: z.string().max(80).optional(), arena: z.string().max(80).optional(), enemies: z.array(z.object({ name, count: z.number().int().min(1).max(12) })).min(1).max(8), positions: z.record(z.string().max(80), z.string().max(4)).optional() }),
+  z.object({ op: z.literal('startCombat'), name: z.string().max(80).optional(), arena: z.string().max(80).optional(), enemies: z.array(z.object({ name, count: z.number().int().min(1).max(12) })).min(1).max(8), positions: z.record(z.string().max(80), z.string().max(4)).optional(), fit: z.enum(['leicht', 'mittel', 'schwer']).optional() }),
   z.object({ op: z.literal('moveUnit'), unit: name, to: z.string().max(4) }),
   z.object({ op: z.literal('unitHp'), unit: name, delta: z.number().int().min(-999).max(999) }),
   z.object({ op: z.literal('endCombat') }),
+  z.object({ op: z.literal('advanceTime'), hours: z.number().min(0.1).max(240) }),
+  z.object({ op: z.literal('longRest') }),
+  z.object({ op: z.literal('addClock'), clock: z.object({ name, segments: z.number().int().min(2).max(12).optional(), kind: z.enum(['bedrohung', 'fortschritt']).optional(), visible: z.boolean().optional(), everyDays: z.number().int().min(1).max(60).optional(), description: text.optional() }) }),
+  z.object({ op: z.literal('clock'), clock: name, delta: z.number().int().min(-12).max(12).optional(), visible: z.boolean().optional(), paused: z.boolean().optional() }),
+  z.object({ op: z.literal('giveHandout'), title: name }),
+  z.object({ op: z.literal('addHandout'), handout: z.object({ title: name, text, kind: z.enum(['brief', 'aushang', 'chronik', 'inschrift', 'karte', 'notiz']).optional(), from: z.string().max(120).optional(), seal: z.enum(['schlange', 'flamme', 'krone']).optional() }) }),
+  z.object({ op: z.literal('trust'), npc: name, delta: z.number().int().min(-3).max(3), memory: z.string().max(300).optional() }),
+  z.object({ op: z.literal('heroPoint'), character: target }),
+  z.object({ op: z.literal('light'), kind: z.enum(['Fackel', 'Laterne', 'Lichtzauber', 'aus']) }),
   z.object({ op: z.literal('equip'), character: target, item: name, equipped: z.boolean().optional() }),
   z.object({ op: z.literal('itemCondition'), target, item: name, condition: z.enum(['intakt', 'beschaedigt', 'zerstoert']) }),
 ]);
@@ -175,6 +186,7 @@ function step(c: Campaign, ch: Change): { summary: string } {
       const p = needChar(ch.character);
       const b = p.level;
       if (Math.abs(ch.set - b) > 1) fail(`Unplausibel: Stufensprung von ${b} auf ${ch.set}`);
+      if (ch.set > b) { const got = applyLevelUp(p); return { summary: `${p.name}: Stufe ${b} → ${ch.set} (${got.join(', ')})` }; }
       p.level = ch.set;
       return { summary: `${p.name}: Stufe ${b} → ${ch.set}` };
     }
@@ -189,6 +201,8 @@ function step(c: Campaign, ch: Change): { summary: string } {
       const inv = findInventory(c, ch.target) ?? fail(`Ziel „${ch.target}“ nicht gefunden`);
       const qty = ch.item.quantity ?? 1;
       const finalName = ch.item.magicBonus && !/\+\d\s*$/.test(ch.item.name) ? `${ch.item.name.trim()} +${ch.item.magicBonus}` : ch.item.name;
+      const pool = isParty(ch.target) && c.partyResources.find((r) => (/^(tages)?rationen?$/i.test(finalName) && /ration/i.test(r.name)) || (/^fackeln?$/i.test(finalName) && /fackel/i.test(r.name)));
+      if (pool) { const b = pool.current; pool.current = pool.max ? Math.max(b, Math.min(pool.max, b + qty)) : b + qty; return { summary: `Vorräte: ${pool.name} ${b} → ${pool.current}` }; }
       const existing = inv.items.find((i) => norm(i.name) === norm(finalName));
       let items: Item[];
       if (existing) items = inv.items.map((i) => (i === existing ? { ...i, quantity: i.quantity + qty } : i));
@@ -259,7 +273,8 @@ function step(c: Campaign, ch: Change): { summary: string } {
       const from = c.party.locationId ? findLocation(c, c.party.locationId)?.marker.name : 'freie Position';
       loc.marker.discovered = true;
       c.party = { mapId: loc.map.id, x: loc.marker.x, y: loc.marker.y, locationId: loc.marker.id };
-      return { summary: `Gruppe reist: ${from ?? '?'} → ${loc.marker.name}` };
+      const ev = ch.hours ? advance(c, ch.hours) : [];
+      return { summary: `Gruppe reist: ${from ?? '?'} → ${loc.marker.name}${ch.hours ? ` (${ch.hours.toLocaleString('de-DE')} Stunden)` : ''}${ev.filter((e) => e.kind === 'uhr').map((e) => ` ${e.text}`).join('')}` };
     }
     case 'addLocation': {
       const world = c.maps.find((mp) => mp.id === c.activeWorldMapId) ?? c.maps[0];
@@ -286,7 +301,7 @@ function step(c: Campaign, ch: Change): { summary: string } {
     }
     case 'addNpc': {
       if (c.npcs.some((n) => norm(n.name) === norm(ch.npc.name))) fail(`NPC „${ch.npc.name}“ existiert bereits`);
-      c.npcs = [...c.npcs, { id: uid(), name: ch.npc.name, description: ch.npc.description ?? '', personality: ch.npc.personality ?? '', location: ch.npc.location ?? '', relation: (ch.npc.relation ?? 'neutral') as NpcRelation, knownInfo: ch.npc.knownInfo ?? '', secrets: ch.npc.secrets ?? '', status: (ch.npc.status ?? 'lebendig') as NpcStatus, known: true, important: false }];
+      c.npcs = [...c.npcs, { id: uid(), name: ch.npc.name, description: ch.npc.description ?? '', personality: ch.npc.personality ?? '', location: ch.npc.location ?? '', relation: (ch.npc.relation ?? 'neutral') as NpcRelation, knownInfo: ch.npc.knownInfo ?? '', secrets: ch.npc.secrets ?? '', trust: 0, memories: [], status: (ch.npc.status ?? 'lebendig') as NpcStatus, known: true, important: false }];
       return { summary: `Neuer NPC: ${ch.npc.name}${ch.npc.secrets ? ' (mit Geheimnis)' : ''}` };
     }
     case 'updateNpc': {
@@ -306,8 +321,13 @@ function step(c: Campaign, ch: Change): { summary: string } {
       return { summary: `Kapitel: „${b}“ → „${ch.chapter}“` };
     }
     case 'setIngameDate': {
-      c.ingameDate = ch.date;
-      return { summary: `Spieldatum: ${ch.date}` };
+      const day = parseDate(ch.date, c.time);
+      if (day !== null && day > c.time.day) {
+        const ev = advance(c, (day - c.time.day) * 24);
+        return { summary: `Spieldatum: ${c.ingameDate}${ev.filter((e) => e.kind === 'uhr').length ? ` – unterwegs geschehen: ${ev.filter((e) => e.kind === 'uhr').map((e) => e.text).join(' ')}` : ''}` };
+      }
+      if (day !== null) { c.time = { ...c.time, day }; c.ingameDate = formatDate(c.time); } else c.ingameDate = ch.date;
+      return { summary: `Spieldatum: ${c.ingameDate}` };
     }
     case 'addTask': {
       c.tasks = [...c.tasks, { id: uid(), text: ch.text, done: false }];
@@ -345,7 +365,9 @@ function step(c: Campaign, ch: Change): { summary: string } {
       const arena = ch.arena ? findArena(ch.arena) ?? fail(`Arena „${ch.arena}“ nicht gefunden`) : undefined;
       ch.enemies.forEach((e) => findTemplate(c, e.name) ?? fail(`Gegner „${e.name}“ unbekannt`));
       const old = c.combat;
-      const cb = createCombat(c, { name: ch.name, arena: arena?.id, enemies: ch.enemies });
+      const picks = ch.fit ? scaleEnemies(c, ch.enemies, ch.fit) : ch.enemies;
+      const cb = createCombat(c, { name: ch.name, arena: arena?.id, enemies: picks });
+      const rating = rateThreat(threat(c, picks));
       const placed: string[] = [];
       Object.entries(ch.positions ?? {}).forEach(([unitName, field]) => {
         const u = cb.units.find((x) => norm(x.name) === norm(unitName)) ?? fail(`Einheit „${unitName}“ gibt es in diesem Kampf nicht`);
@@ -360,7 +382,7 @@ function step(c: Campaign, ch: Change): { summary: string } {
       });
       c.combat = cb;
       const where = cb.units.map((u) => `${u.name} ${cellName(u.x, u.y)}`).join(', ');
-      return { summary: `${old ? `Ersetzt den offenen Kampf „${old.name}“${old.started ? ` (Runde ${old.round})` : ''}. ` : ''}Kampf vorbereitet: ${arena?.name ?? 'Leeres Feld'} – ${ch.enemies.map((e) => `${e.count}× ${e.name}`).join(', ')}. Aufstellung: ${where}` };
+      return { summary: `${old ? `Ersetzt den offenen Kampf „${old.name}“${old.started ? ` (Runde ${old.round})` : ''}. ` : ''}Kampf vorbereitet: ${arena?.name ?? 'Leeres Feld'} – ${picks.map((e) => `${e.count}× ${e.name}`).join(', ')} – für eure Gruppe ${rating}${cb.dark ? ', im Dunkeln' : ''}. Aufstellung: ${where}` };
     }
     case 'moveUnit': {
       const cb = c.combat ?? fail('Es läuft kein Kampf');
@@ -388,8 +410,64 @@ function step(c: Campaign, ch: Change): { summary: string } {
     }
     case 'endCombat': {
       if (!c.combat) fail('Es läuft kein Kampf');
+      const ids = new Set(c.combat!.units.map((u) => u.characterId));
+      c.characters.forEach((h) => { if (ids.has(h.id)) h.conditions = h.conditions.filter((x) => !COMBAT_CONDITIONS.includes(x)); });
       c.combat = null;
       return { summary: 'Kampf beendet' };
+    }
+    case 'advanceTime': {
+      const ev = advance(c, ch.hours);
+      return { summary: `${ch.hours.toLocaleString('de-DE')} Stunden vergehen: ${c.ingameDate}, ${clockText(c.time)}${ev.filter((e) => e.kind !== 'tag').length ? `. ${ev.filter((e) => e.kind !== 'tag').map((e) => e.text).join(' ')}` : ''}` };
+    }
+    case 'longRest': {
+      const lines = c.characters.map((h) => applyLongRest(h, true));
+      advance(c, 8);
+      c.lastLongRest = absHour(c.time);
+      return { summary: `Lange Rast. ${lines.join(' ')}` };
+    }
+    case 'addClock': {
+      if (c.clocks.some((k) => norm(k.name) === norm(ch.clock.name))) fail(`Uhr „${ch.clock.name}“ gibt es schon`);
+      c.clocks = [...c.clocks, newClock({ name: ch.clock.name, segments: ch.clock.segments ?? 6, kind: ch.clock.kind ?? 'bedrohung', visible: ch.clock.visible ?? true, everyDays: ch.clock.everyDays, nextDay: ch.clock.everyDays ? c.time.day + ch.clock.everyDays : undefined, description: ch.clock.description ?? '' })];
+      return { summary: ch.clock.visible === false ? 'Neue verborgene Uhr' : `Neue Uhr: ${ch.clock.name}` };
+    }
+    case 'clock': {
+      const k = c.clocks.find((x) => norm(x.name) === norm(ch.clock)) ?? c.clocks.find((x) => norm(x.name).includes(norm(ch.clock))) ?? fail('Uhr nicht gefunden');
+      const parts: string[] = [];
+      if (ch.visible !== undefined) { k.visible = ch.visible; parts.push(ch.visible ? 'jetzt sichtbar' : 'verborgen'); }
+      if (ch.paused !== undefined) { k.paused = ch.paused; if (!ch.paused && k.everyDays) k.nextDay = c.time.day + k.everyDays; parts.push(ch.paused ? 'angehalten' : 'läuft weiter'); }
+      if (ch.delta) { const b = k.filled; const news = tickClock(c, k, ch.delta); parts.push(`${b} → ${k.filled} von ${k.segments}`, ...news); }
+      if (!parts.length) fail('Keine Änderung angegeben');
+      return { summary: `${k.visible ? k.name : 'Verborgene Uhr'}: ${parts.join(', ')}` };
+    }
+    case 'giveHandout': {
+      const h = c.handouts.find((x) => norm(x.title) === norm(ch.title)) ?? c.handouts.find((x) => norm(x.title).includes(norm(ch.title))) ?? fail(`Fundstück „${ch.title}“ nicht gefunden`);
+      if (h.found) return { summary: `„${h.title}“ habt ihr schon (keine Änderung)` };
+      h.found = true; h.foundOn = formatDate(c.time);
+      return { summary: `Fundstück erhalten: ${h.title}` };
+    }
+    case 'addHandout': {
+      c.handouts = [...c.handouts, { id: uid(), title: ch.handout.title, text: ch.handout.text, kind: ch.handout.kind ?? 'notiz', from: ch.handout.from ?? '', seal: ch.handout.seal, sealed: !!ch.handout.seal, found: true, foundOn: formatDate(c.time), dmNotes: '' }];
+      return { summary: `Fundstück erhalten: ${ch.handout.title}` };
+    }
+    case 'trust': {
+      const n = c.npcs.find((x) => norm(x.name) === norm(ch.npc)) ?? c.npcs.find((x) => norm(x.name).split(' ')[0] === norm(ch.npc).split(' ')[0]) ?? fail(`Person „${ch.npc}“ nicht gefunden`);
+      const b = n.trust ?? 0;
+      n.trust = Math.max(-3, Math.min(3, b + ch.delta));
+      n.known = true;
+      if (ch.memory) n.memories = [...(n.memories ?? []), ch.memory].slice(-8);
+      if (n.trust >= 3) n.relation = 'verbuendet'; else if (n.trust >= 1) n.relation = 'freundlich'; else if (n.trust === 0) n.relation = 'neutral'; else if (n.trust === -1) n.relation = 'misstrauisch'; else n.relation = 'feindlich';
+      return { summary: `${n.name}: Vertrauen ${b > 0 ? '+' : ''}${b} → ${n.trust > 0 ? '+' : ''}${n.trust}${ch.memory ? ` – „${ch.memory}“` : ''}` };
+    }
+    case 'heroPoint': {
+      const p = needChar(ch.character);
+      if (p.heroPoint) return { summary: `${p.name} hat bereits Heldenmut (keine Änderung)` };
+      p.heroPoint = true;
+      return { summary: `${p.name} erhält Heldenmut (einmal Vorteil)` };
+    }
+    case 'light': {
+      if (ch.kind === 'aus') { c.light = null; return { summary: 'Licht gelöscht' }; }
+      c.light = { kind: ch.kind, hoursLeft: ch.kind === 'Laterne' ? 6 : 1 };
+      return { summary: `${ch.kind} brennt` };
     }
   }
 }

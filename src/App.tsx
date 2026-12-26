@@ -14,6 +14,7 @@ const MapsPage = lazy(() => import('./ui/pages/Maps').then((m) => ({ default: m.
 const MapPage = lazy(() => import('./ui/pages/Maps').then((m) => ({ default: m.MapPage })));
 const CombatPage = lazy(() => import('./ui/pages/Combat').then((m) => ({ default: m.CombatPage })));
 const NpcsPage = lazy(() => import('./ui/pages/Npcs').then((m) => ({ default: m.NpcsPage })));
+const HandoutsPage = lazy(() => import('./ui/pages/Handouts').then((m) => ({ default: m.HandoutsPage })));
 const DmPage = lazy(() => import('./ui/pages/DmPanel').then((m) => ({ default: m.DmPage })));
 const SavePage = lazy(() => import('./ui/pages/SaveSync').then((m) => ({ default: m.SavePage })));
 import { EmptyState } from './ui/components';
@@ -60,6 +61,7 @@ export function App() {
     case 'karten': page = <MapPage id={r1} />; break;
     case 'kampf': page = <CombatPage />; break;
     case 'npcs': page = <NpcsPage />; break;
+    case 'fundstuecke': page = <HandoutsPage />; break;
     case 'spielleiter': page = dm ? <DmPage /> : <EmptyState title="Nur in der Spielleiteransicht" text="Schalte oben auf „Spielleiteransicht“, um die Kampagnenverwaltung zu öffnen." />; break;
     case 'spielstand': page = <SavePage />; break;
     default: page = <EmptyState title="Seite nicht gefunden" action={<a className="btn-secondary" href="#/">Zur Übersicht</a>} />;
