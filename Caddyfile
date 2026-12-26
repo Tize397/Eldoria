@@ -1,0 +1,13 @@
+# HTTPS im Heimnetz mit Caddy (nötig für App-Installation, Offline-Modus und Zwischenablage).
+# „tls internal“ erzeugt ein eigenes Zertifikat. Das Stammzertifikat einmalig auf Laptop/Handy
+# als vertrauenswürdig importieren (siehe docs/HOSTING.md).
+eldoria.home.lan {
+    tls internal
+    root * /var/www/eldoria
+    encode gzip
+    @sw path /sw.js /index.html /manifest.webmanifest
+    header @sw Cache-Control "no-cache"
+    header /assets/* Cache-Control "public, max-age=31536000, immutable"
+    try_files {path} /index.html
+    file_server
+}

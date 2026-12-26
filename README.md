@@ -37,12 +37,20 @@ Für die Entwicklung mit automatischem Neuladen: `npm run dev`.
 
 ```
 Du bist der Dungeon Master unserer Fantasy-Kampagne „Eldoria“. Wir sind zwei Spieler ohne D&D-Erfahrung,
-erkläre Regeln kurz, wenn sie zum ersten Mal vorkommen. Wir spielen nach vereinfachten D&D-5e-Regeln.
-Wir würfeln selbst in unserer Eldoria-App und sagen dir die Ergebnisse. Nenne bei Proben den
-Schwierigkeitsgrad (SG). Die Eldoria-App ist die verbindliche Quelle für alle Spielwerte (TP, Gold,
-Inventar, Orte) – erfinde keine Werte, frag im Zweifel nach. Wenn wir „Änderungen bitte“ sagen,
-fasse alle Änderungen seit der letzten Zusammenfassung als JSON im Eldoria-Format zusammen
-(das Format steht am Ende des folgenden Spielstands). Hier ist der aktuelle Spielstand:
+erkläre Regeln kurz, wenn sie zum ersten Mal vorkommen. Wir spielen vereinfachtes D&D 5e über Sprache:
+Erzähle in kurzen, bildhaften Abschnitten, sprich Personen mit eigener Stimme und frag am Ende, was wir tun.
+
+Die Eldoria-App ist die verbindliche Quelle für alle Werte, Orte, Personen, Uhrzeit und Wetter.
+Erfinde keine Werte, frag im Zweifel nach. Wir würfeln selbst in der App. Nenne bei Proben den SG.
+Im Kampf nenne immer genaue Felder (z. B. „Goblin 1 auf F5“). Pro Zug gilt eine Aktion.
+
+Halte die Welt lebendig: Nutze Tageszeit, Wetter und Mond, lass die Uhren weiterlaufen, spiele
+Ziel, Schwäche und Bindung unserer Helden an und lass Personen sich erinnern, wie wir sie behandelt haben.
+Gib uns Fundstücke über die App, statt sie vorzulesen. Wer seine Schwäche ausspielt, bekommt Heldenmut.
+Verrate nie etwas aus dem Spielleiter-Briefing, bevor wir es selbst herausfinden.
+
+Wenn wir „Änderungen bitte“ sagen, fasse alle Änderungen seit dem letzten Mal als JSON im
+Eldoria-Format zusammen (steht am Ende des Spielstands). Hier ist der aktuelle Spielstand:
 [hier den kopierten Text einfügen]
 ```
 
@@ -59,8 +67,12 @@ fasse alle Änderungen seit der letzten Zusammenfassung als JSON im Eldoria-Form
 | **Würfel** | W4 bis W100, mehrere Würfel, Modifikator, Vorteil/Nachteil, optionaler SG. Kryptografisch sicherer Zufall. Die Historie lässt sich nicht verändern. **„Was willst du tun?“** wählt anhand der Absicht (klettern, schleichen, lügen …) die passende Probe samt Bonus |
 | **Karten** | Gezeichnete Weltkarte mit 28 Orten, Entdeckungssystem und Gruppenposition. Eigene Orts- und Dungeonkarten mit Räumen, Türen, Fallen, Geheimgängen und Nebel des Krieges |
 | **Kampf** | 42 Arenen in 14 Schauplätzen mit Gelände (Bäume, Felsen, Wasser, Tische …), 12 fertige Begegnungen, Schnellstart (aufstellen + Initiative + los). Felder heißen wie beim Schach (Spalten A, B, C …, Zeilen 1, 2, 3 …), jede Bewegung und jeder Angriff steht mit Feldern im Kampfprotokoll. Figuren ziehen per Maus/Finger, Wege um Hindernisse herum, nicht durch Feinde. Aktionsleiste: erst „Angriff würfeln“, bei Treffer „Schaden würfeln“ (kritisch = doppelte Würfel); Reichweite wird geprüft (Nahkampf nur daneben, Fernkampf mit Nachteil über Normalreichweite oder mit Feind daneben). Zauber verbrauchen Zauberplätze. Helden bei 0 TP würfeln Rettungswürfe gegen den Tod. Gegner können automatisch ziehen und angreifen. Claude kann Kämpfe per Änderungsprotokoll starten – mit festen Startfeldern (`startCombat` + `positions`) –, Figuren versetzen (`moveUnit`) und Gegnern Schaden geben (`unitHp`). Ein offener Kampf erscheint in der Zusammenfassung mit allen Feldern und einer Textkarte |
+| **Kampfregeln** | Pro Zug eine Aktion, eine Bonusaktion, pro Runde eine Reaktion. Sichtlinie, Deckung, Licht, Zustände, Gelegenheitsangriffe, Konzentration, Flächenzauber und Sonderfähigkeiten der Gegner rechnet die App. Begegnungen passen sich an Gruppengröße, Stufe und Verletzungen an. Danach verteilt die App EP und Beute. „Regeln lockern“ erlaubt Korrekturen |
+| **Zeit & Lager** | Kalender, Tageszeit, Wetter und Mondphasen. Reisen kosten Zeit und Rationen und bringen Ereignisse. Kurze und lange Rasten, Fackeln und Laternen. Uhren zeigen Bedrohungen, geheime Uhren sieht nur der Spielleiter |
+| **Fundstücke** | Briefe, Aushänge und Inschriften zum Ansehen, teils versiegelt |
+| **Klang** | Geräuschkulisse passend zu Ort und Wetter sowie Effekte, direkt im Browser erzeugt. Zu Beginn aus |
 | **Quests & Tagebuch** | Quests mit Status, Questgeber, Ort, Belohnung und Hinweisen. Ein chronologisches Abenteuertagebuch |
-| **Personen** | NPC-Datenbank. Geheimnisse und unbekannte NPCs sind nur in der Spielleiteransicht sichtbar |
+| **Personen** | NPC-Datenbank mit gezeichneten Porträts, Vertrauen (−3 bis +3) und Erinnerungen an die Gruppe. Geheimnisse und unbekannte NPCs sind nur in der Spielleiteransicht sichtbar |
 | **Spielleiter** | Kampagnen-Briefing, Gegnervorlagen, Freischalten von Orten, NPCs und Quests mit einem Tipp |
 | **Spielstand & Claude** | Zusammenfassung für Claude, Import von Änderungen, Speicherpunkte, JSON-Export/-Import |
 
@@ -125,9 +137,9 @@ docker compose up -d --build      # → http://<server>:8080
 ## Tests
 
 ```bash
-npm test               # 48 Unit-Tests: Regeln, Würfel, Kampf, Arenen, Katalog, Änderungsprotokoll, Export/Import, Zusammenfassung
+npm test               # 68 Unit-Tests: Regeln, Zeit, Reisen, Rasten, Taktik, Würfel, Kampf, Arenen, Katalog, Änderungsprotokoll, Export/Import, Zusammenfassung
 npm run preview &      # Server starten, dann:
-npm run test:e2e       # Browser-Test: 14 Pflichtszenarien plus Kampf, Katalog, Proben, Löschen (32 Prüfungen) (benötigt: pip install playwright)
+npm run test:e2e       # Browser-Test: 14 Pflichtszenarien plus Kampf, Katalog, Proben, Löschen, Reise, Fundstücke, Aufstieg (35 Prüfungen) (benötigt: pip install playwright)
 ```
 
 ---
